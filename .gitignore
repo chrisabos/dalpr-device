@@ -5,3 +5,5 @@ venv/
 dist/
 .pytest_cache/
 demo/*.mp4
+enclosure/step/
+enclosure/build/

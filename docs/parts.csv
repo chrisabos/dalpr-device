@@ -1,0 +1,41 @@
+id,section,part,qty,needed_for,link,affiliate_link,approx_usd,notes
+P1,core,Raspberry Pi 4 Model B (4 GB),1,Pi 4 build,https://www.amazon.com/dp/B07TC2BK1X,,55,2 GB or 8 GB also work
+P2,core,Raspberry Pi 4 heatsink + 30 mm fan kit,1,Pi 4 build,https://www.amazon.com/s?k=raspberry+pi+4+heatsink+fan+kit,,10,Fan stack up to 20 mm tall fits the printed box
+P3,core,Raspberry Pi Camera Module 3 (standard lens),1,all builds,https://www.amazon.com/dp/B0BRY6MVXL,,27,Not the Wide or NoIR
+P4,core,GY-NEO6MV2 / GY-GPS6MV2 GPS module (u-blox NEO-6M) with ceramic antenna,1,all builds,https://www.amazon.com/s?k=GY-NEO6MV2+GPS+module,,10,Often sold in 2-packs
+P5,core,SanDisk High Endurance 64 GB microSD,1,all builds,https://www.amazon.com/dp/B07P3D6Y5B,,13,Dash-cam rated
+P6,core,USB-C car charger (12 V socket) with a 5 V / 3 A USB-C port,1,Pi 4 build (lighter-socket power),https://www.amazon.com/s?k=usb+c+car+charger+5v+3a,,12,Must say 5V 3A (15 W) on the USB-C port; plug into a socket that switches off with the ignition
+P7,core,USB-C to USB-C cable 1 m (3 A rated),1,Pi 4 build (lighter-socket power),https://www.amazon.com/s?k=usb+c+to+usb+c+cable+3a+3ft,,8,
+P8,core,Windshield suction mount with 1/4-20 thread,1,all builds,https://www.amazon.com/dp/B0DWFJLDW4,,10,Or print the sun-visor clip instead
+P9,core,M2 / M2.5 / M3 countersunk + cap screw and nut assortment,1,all builds,https://www.amazon.com/dp/B0GR93P56C,,15,4x M2.5x6; 6x M2.5x8; 4x M3x8 countersunk
+P10,core,M2 self-tapping screw assortment,1,all builds,https://www.amazon.com/dp/B07VQZXGH2,,8,4x M2x5 for the camera board
+P11,core,1/4-20 stainless hex nuts,1,all builds,https://www.amazon.com/dp/B07D7Y65WK,,7,One is captive in the lid
+P12,core,Female-to-female jumper wires 20 cm,1,all builds,https://www.amazon.com/s?k=dupont+jumper+wires+female+to+female+20cm,,6,4 for the GPS + 2 for the LED
+P13,core,5 mm LED + 330 ohm resistor assortment,1,all builds,https://www.amazon.com/s?k=5mm+led+assortment+with+resistors,,8,One LED and one 220-470 ohm resistor are used
+P14,core,ASA filament 1 kg (white or light grey),1,all builds,https://www.amazon.com/s?k=ASA+filament+1.75mm+white,,25,Tub and lid. PETG if your printer has no enclosure. Not PLA
+P15,core,Matte black PETG or ASA filament,1,all builds,https://www.amazon.com/s?k=matte+black+PETG+filament+1.75mm,,22,Camera hood only (about 5 g); skip if you already have black
+P20,pi5,Raspberry Pi 5 (4 GB),1,Pi 5 build (replaces P1),https://www.amazon.com/dp/B0CPM3SM72,,70,
+P21,pi5,Official Raspberry Pi 5 Active Cooler,1,Pi 5 build (replaces P2),https://www.amazon.com/dp/B0CNW52ZMC,,10,
+P22,pi5,Pi 5 camera cable 22-pin to 15-pin 300 mm,1,Pi 5 build,https://www.amazon.com/dp/B0CX1SFD44,,6,The Pi 4 uses the cable that comes with the camera
+P23,pi5,12/24 V to 5 V 5 A USB-C buck converter (2-pack),1,Pi 5 build (replaces P6 + P7); optional hardwired Pi 4,https://www.amazon.com/dp/B0FVG5VW36,,15,A Pi 5 needs 5 V 5 A; lighter-socket chargers rarely give that
+P24,pi5,Add-a-circuit fuse tap kit,1,hardwired power (with P23),https://www.amazon.com/dp/B0H218L5BY,,10,Tap an ignition-switched fuse
+T1,tools,Soldering iron kit with solder,1,GPS wires,https://www.amazon.com/s?k=soldering+iron+kit+temperature+control,,25,
+T2,tools,Heat-shrink tubing assortment,1,LED leads,https://www.amazon.com/s?k=heat+shrink+tubing+assortment,,8,
+T3,tools,USB microSD card reader,1,flashing the card,https://www.amazon.com/s?k=usb+microsd+card+reader,,8,
+T4,tools,Precision screwdriver set,1,enclosure screws,https://www.amazon.com/s?k=precision+screwdriver+set,,12,
+T5,tools,CA glue (super glue),1,captive nut if loose,https://www.amazon.com/s?k=ca+glue+super+glue+gel,,6,
+T6,tools,1/4-20 x 1/2 in flat-head (countersunk) screw,1,sun-visor clip only,https://www.amazon.com/s?k=1%2F4-20+x+1%2F2+flat+head+countersunk+screw,,6,
+T7,tools,Small zip ties (4 mm or narrower),1,cable strain relief,https://www.amazon.com/s?k=small+zip+ties+4+inch,,5,
+B1,bench,Official Raspberry Pi 15 W USB-C power supply (Pi 4),1,setting up at home,https://www.amazon.com/s?k=official+raspberry+pi+4+power+supply+15w,,9,A weak phone charger froze our test Pi
+B2,bench,Official Raspberry Pi 27 W USB-C power supply (Pi 5),1,setting up at home,https://www.amazon.com/dp/B0D2XQWFRK,,12,
+O1,optional,VK-162 USB GPS puck,1,no-solder GPS alternative,https://www.amazon.com/dp/B01EROIUEW,,15,Rebuild the enclosure with gps="'usb'"
+O2,optional,Official Raspberry Pi RTC battery,1,Pi 5 only; not needed,https://www.amazon.com/dp/B0CND716CR,,6,GPS supplies the time
+O3,optional,Raspberry Pi AI HAT+ (Hailo-8L 13 TOPS),1,Pi 5 only; future higher frame rate,https://www.amazon.com/dp/B0DM956761,,90,Models not yet compiled for Hailo
+O4,optional,Coral USB Accelerator,1,Pi 4 accelerator option; future,https://www.amazon.com/s?k=coral+usb+accelerator,,60,Not supported by the software yet
+O5,optional,Geekworm UPS-SCAP supercapacitor UPS,1,keep uploading after you park,https://www.amazon.com/s?k=geekworm+ups+scap,,40,See docs/UPS_OPTIONS.md; Pi 4 wiring unverified
+U1,upgrade,Arducam HQ IMX477 12 MP camera with M12 mount,1,camera upgrade A (longer range),https://www.amazon.com/dp/B0B1MN721K,,60,Print the m12 enclosure
+U2,upgrade,Arducam M12 lens kit (wide to telephoto),1,camera upgrade A,https://www.amazon.com/dp/B088D85GGX,,50,
+U3,upgrade,Raspberry Pi HQ Camera (IMX477 C/CS mount),1,camera upgrade B (longest range),https://www.amazon.com/dp/B0BHF4D1QY,,50,Print the hq enclosure
+U4,upgrade,Arducam 16 mm C-mount lens,1,camera upgrade B,https://www.amazon.com/dp/B088GV5V8X,,40,
+U5,upgrade,Raspberry Pi Camera Module 3 NoIR (standard),1,camera upgrade C (night),https://www.amazon.com/dp/B0BRY3L9H7,,27,
+U6,upgrade,850 nm IR illuminator 12 V,1,camera upgrade C (night),https://www.amazon.com/dp/B01G6EDOO2,,25,Check your state's vehicle lighting rules
