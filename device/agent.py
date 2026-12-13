@@ -26,6 +26,8 @@ class Counters:
     confirmed: int = 0
     queued: int = 0
     duplicate: int = 0
+    faces_blurred: int = 0          # faces obscured in kept photos (device/faces.py)
+    photos_no_face_check: int = 0   # photos not kept because the face check couldn't run
     skipped: dict = field(default_factory=dict)
     skip_examples: dict = field(default_factory=dict)  # reason -> GPS state at the last such drop
 
@@ -133,9 +135,17 @@ class Agent:
                 continue
             jpeg = None
             if self.cfg.save_photos and c.photo is not None:
-                from .photo import encode_jpeg
+                from .faces import FaceCheckUnavailable
+                from .photo import make_photo
                 try:
-                    jpeg = encode_jpeg(c.photo, self.cfg.photo_max_width, self.cfg.photo_jpeg_quality)
+                    # Faces are blurred here, before the photo exists anywhere but in memory.
+                    jpeg, faces = make_photo(c.photo, c.photo_plate, self.cfg.photo_max_width,
+                                             self.cfg.photo_jpeg_quality)
+                    if faces:
+                        self.counters.faces_blurred += faces
+                except FaceCheckUnavailable as e:  # no face check, no photo; the sighting still counts
+                    self.counters.photos_no_face_check += 1
+                    log.error("photo not kept: %s", e)
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
             result, _ = self.store.add(c.plate, c.confidence, when, fix.lat, fix.lon, decision.state, photo=jpeg)

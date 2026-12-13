@@ -346,7 +346,8 @@ def cmd_run(cfg, a):
         drive.close(store.stats())
         c = agent.counters
         print(json.dumps({"frames": c.frames, "confirmed": c.confirmed, "queued": c.queued,
-                          "duplicate": c.duplicate, "skipped": c.skipped, "queue": store.stats()}, indent=2))
+                          "duplicate": c.duplicate, "skipped": c.skipped, "faces_blurred": c.faces_blurred,
+                          "photos_no_face_check": c.photos_no_face_check, "queue": store.stats()}, indent=2))
     if park_result == "car_on":
         return 0  # car back on before the upload finished: systemd restarts the service and reading resumes
     if parked and cfg.park_poweroff and not a.no_poweroff:

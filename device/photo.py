@@ -6,6 +6,10 @@
 * The crop is taken from the frame where the plate's OCR confidence was highest while the plate
   was in view (see ``consensus``), at native resolution, then shrunk to at most ``max_width``
   pixels and JPEG-encoded at ``quality``. Typical size: 15-40 KB, fine over a phone hotspot.
+* Faces are blurred before anything is kept: ``make_photo`` runs the face detector (``faces.py``)
+  on the full-resolution crop, pixelates and blurs every face it finds, keeps the plate sharp, and
+  only then shrinks and encodes. If the face check can't run, there is no photo (the text sighting
+  is still kept). Unblurred pixels are never written to the queue, the disk or the network.
 * No metadata: OpenCV writes no EXIF, so the file carries no time or GPS. Those stay in the
   sighting record and follow its rules.
 * The JPEG lives only in the device's SQLite queue (``store.photos``) until it is uploaded,
@@ -44,6 +48,31 @@ def crop_vehicle(frame, box, context: float = 4.0):
         return None
     x1, y1, x2, y2 = r
     return frame[y1:y2, x1:x2].copy()
+
+
+def plate_in_crop(box, frame_w: int, frame_h: int, context: float = 4.0) -> tuple[int, int, int, int] | None:
+    """The plate's box in the coordinates of ``crop_vehicle``'s crop, clipped to it."""
+    r = context_box(box, frame_w, frame_h, context)
+    if r is None:
+        return None
+    cx1, cy1, cx2, cy2 = r
+    x1, y1, x2, y2 = (int(v) for v in box)
+    x1, y1, x2, y2 = max(x1, cx1) - cx1, max(y1, cy1) - cy1, min(x2, cx2) - cx1, min(y2, cy2) - cy1
+    return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
+
+
+def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70) -> tuple[bytes | None, int]:
+    """Blur faces in ``crop`` (keeping ``plate_box`` sharp), then encode. Returns (jpeg, faces blurred).
+
+    Raises ``faces.FaceCheckUnavailable`` if faces can't be checked: no photo is better than one
+    that might show a face.
+    """
+    if crop is None:
+        return None, 0
+    from .faces import blur_faces
+
+    img, n = blur_faces(crop.copy(), plate_box)
+    return encode_jpeg(img, max_width, quality), n
 
 
 def encode_jpeg(img, max_width: int = 640, quality: int = 70) -> bytes | None:

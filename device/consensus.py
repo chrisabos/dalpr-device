@@ -6,7 +6,8 @@ while the plate is in view. One confirmed read is emitted per pass of a vehicle;
 plate's track ends after ``track_timeout_s`` without a sighting.
 
 When photos are on, each track also keeps a crop of the vehicle from its single best frame
-(highest OCR confidence so far); the confirmed read carries it as ``photo``.
+(highest OCR confidence so far); the confirmed read carries it as ``photo``, with the plate's
+box inside that crop as ``photo_plate`` (kept sharp when faces are blurred).
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ class _Track:
     emitted: bool = False
     best_conf: float = -1.0
     photo: object = None   # vehicle crop (numpy) from the best frame so far
+    photo_plate: tuple | None = None  # plate box inside that crop
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,8 @@ class Confirmed:
     confidence: float
     seen_at: float   # monotonic time of the confirming frame
     frames: int
-    photo: object = None  # vehicle crop from the best frame, or None
+    photo: object = None  # vehicle crop from the best frame, or None (faces NOT blurred yet)
+    photo_plate: tuple | None = None  # plate box inside ``photo``
 
 
 class Consensus:
@@ -50,14 +53,15 @@ class Consensus:
             tr.last_seen = now
             tr.confs.append(r.confidence)
             if self.photos and not tr.emitted and r.confidence > tr.best_conf and r.box is not None:
-                from .photo import crop_vehicle
+                from .photo import crop_vehicle, plate_in_crop
                 c = crop_vehicle(frame, r.box, self.photo_context)
                 if c is not None:
                     tr.best_conf, tr.photo = r.confidence, c
+                    tr.photo_plate = plate_in_crop(r.box, frame.shape[1], frame.shape[0], self.photo_context)
             if not tr.emitted and len(tr.confs) >= self.min_frames:
                 mean = sum(tr.confs) / len(tr.confs)
                 if mean >= self.min_conf:
                     tr.emitted = True
-                    out.append(Confirmed(r.text, round(mean, 4), now, len(tr.confs), tr.photo))
-                    tr.photo = None  # handed over; don't hold frames for the rest of the pass
+                    out.append(Confirmed(r.text, round(mean, 4), now, len(tr.confs), tr.photo, tr.photo_plate))
+                    tr.photo, tr.photo_plate = None, None  # handed over; don't hold frames for the rest of the pass
         return out

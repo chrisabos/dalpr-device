@@ -5,8 +5,12 @@ Software for a windshield-mounted plate reader that feeds the crowdsourced backe
 local queue, and uploads to the driver's contributor account when it has a network: home
 WiFi, a phone hotspot, or the phone companion app over Bluetooth.
 
-**Only text leaves the device:** plate, OCR confidence, UTC time, lat/lon, state. No images or
-video are written to disk or uploaded.
+**What leaves the device:** the sighting as text (plate, OCR confidence, UTC time, lat/lon, state)
+and, unless photos are turned off with `--no-photos`, one small photo per plate: a crop of the
+vehicle around the plate, at most 640 px wide, **with every detected face blurred on the device
+before the photo is saved**. Full frames and video are never written to disk or uploaded. Photos
+go over HTTPS only (never Bluetooth), sit in the local queue only until they're uploaded, and only
+the latest photo of each plate is kept. The server checks every photo for faces again.
 
 ```
 camera ─► plate detector + OCR ─► multi-frame consensus ─► GPS fix + GPS time ─► geofence ─► SQLite queue
@@ -94,7 +98,8 @@ Defaults in `config.py`, all overridable in `$ALPR_HOME/config.json`:
 
 | Rule | Where |
 |---|---|
-| No images leave the device | Frames stay in memory (`capture.py`, `agent.py`); the queue schema has no image column and the upload payload is a fixed set of text fields (tested). |
+| No full frames or video leave the device | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), stored in the queue's `photos` table until uploaded, then deleted; a newer photo of the same plate replaces an unsent older one. The sighting upload payload is a fixed set of text fields (tested). |
+| Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the full-resolution crop, pixelates and blurs every face it finds (tuned to over-blur), keeps the plate sharp, and only then is the JPEG made. Unblurred pixels never reach the queue, the disk or the network. If the detector can't run, no photo is kept; the text sighting still is (fail closed, tested). The backend re-checks every photo it receives. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days whether or not it was uploaded; it runs hourly. Uploaded rows are deleted sooner, once they're past the 10-minute dedupe window. SQLite `secure_delete` overwrites deleted rows. |
 | No collection in ME, NH, AR, GA | `geofence.py`: offline state lookup from bundled Census-derived outlines. Recognition doesn't even run inside those states, and any read within 2 km of their border is dropped. Points outside any US state are dropped too (fail closed). List is `blocked_states` in config. |
 | Uploads go to the device's contributor account | `register` stores the account's API key in `$ALPR_HOME/api_key` (mode 0600). Over BLE, the phone uploads with its own login to the same account; the key never crosses Bluetooth. A rejected key stops sync and keeps the data. |
@@ -111,7 +116,9 @@ device/
   consensus.py      multi-frame voting
   gps.py            gpsd + NMEA serial readers (GPIO UART or USB), simulated route, static, gps-check verdicts
   geofence.py       offline US state lookup + blocked states
-  store.py          SQLite queue, dedupe, retention
+  store.py          SQLite queue, dedupe, retention, latest photo per plate
+  photo.py          vehicle crop around the plate, face blur, small JPEG without EXIF
+  faces.py          on-device face detection (YuNet, data/) and irreversible blurring
   led.py            status LED on GPIO17 (pin 11): blinks on each confirmed plate
   fieldlog.py       per-frame read-rate log and report for test drives (no plate text)
   sync.py           HTTP transport, phone relay transport, failover
@@ -144,14 +151,18 @@ docs/UPDATES.md                automatic updates, release signing, auditing
    Night reads depend on headlights; an IR illuminator plus the NoIR camera is the upgrade.
 3. **BLE peripheral is a scaffold.** The protocol, chunking and relay logic are tested over
    TCP; the `bless` GATT layer and pairing security need hardware and the companion app.
-4. **The backend should enforce the same geofence.** Its rules file doesn't block ME, NH, AR
+4. **Face blurring misses some faces.** YuNet finds frontal and partly turned faces down to about
+   10 px; faces seen from the side or behind, heavily shadowed or tiny may not be found. It is set
+   to over-blur, the crop keeps little beyond the vehicle, and the server checks again, but test
+   it on real footage before selling photos.
+5. **The backend should enforce the same geofence.** Its rules file doesn't block ME, NH, AR
    or GA yet, and it trusts the `jurisdiction` the device sends. Add those states to
    `jurisdiction_rules` with `allow_collection: false`, and reverse-geocode server-side
    (already on the backend's to-do list).
-5. **Device identity is just an API key on the SD card.** Anyone who pulls the card can
+6. **Device identity is just an API key on the SD card.** Anyone who pulls the card can
    upload as that contributor. Next: per-device keys the contributor can revoke, ideally
    kept in a secure element.
-6. **Geofence outlines are simplified**, which is why there's a 2 km border buffer. Counsel
+7. **Geofence outlines are simplified**, which is why there's a 2 km border buffer. Counsel
    should confirm the blocked-state list and whether a buffer is enough.
 
 ## License
@@ -163,5 +174,6 @@ Public License as published by the Free Software Foundation, version 3 or (at yo
 It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
 warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for details.
 
-Third-party components keep their own licenses. The plate detector weights that fast-alpr downloads at run
+Third-party components keep their own licenses. The face detector `device/data/face_detection_yunet_2023mar.onnx`
+is YuNet from the OpenCV Model Zoo, MIT license (see `device/data/YUNET_LICENSE.txt`). The plate detector weights that fast-alpr downloads at run
 time are not part of this repository; their license is unclear (see the open-image-models project).

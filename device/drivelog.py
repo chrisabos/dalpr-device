@@ -96,6 +96,8 @@ class DriveLog:
              "plates_confirmed": c.confirmed, "plates_saved": c.queued, "plates_repeat": c.duplicate,
              "plates_dropped": c.confirmed - saved, "drop_reasons": drop_reasons,
              "drop_examples": dict(getattr(c, "skip_examples", {})),
+             "photos": {"faces_blurred": getattr(c, "faces_blurred", 0),
+                        "not_kept_no_face_check": getattr(c, "photos_no_face_check", 0)},
              "gps": self.gps, "frames_by_state": self.states, "upload": self.sync}
         if queue is not None:
             d["queue"] = queue
@@ -153,6 +155,9 @@ def verdict(d: dict) -> str:
     blocked = no_gps.get("frames_in_blocked_state", 0)
     if blocked:
         parts.append(f"{blocked} frames skipped in or near a blocked state")
+    ph = d.get("photos", {})
+    if ph.get("not_kept_no_face_check"):
+        parts.append(f"{ph['not_kept_no_face_check']} photos not kept: face blurring unavailable (check the install)")
     up = d.get("upload", {})
     if up.get("results"):
         parts.append(f"server: {_fmt(up['results'])}")

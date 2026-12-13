@@ -1,6 +1,6 @@
 # Device runtime (laptop or Raspberry Pi OS 64-bit)
 fast-alpr[onnx]>=0.4
-opencv-python-headless>=4.9
+opencv-python-headless>=4.9   # 4.8+ needed for the bundled YuNet face model
 shapely>=2.0
 pyserial>=3.5
 # Pi only, installed from apt instead: python3-picamera2

@@ -12,7 +12,8 @@
 | **No accelerator in the MVP** | CPU is enough at 5 fps. The Hailo AI HAT+ (13 TOPS) is the upgrade path if you want 15-30 fps or a second camera, but it needs the models compiled for Hailo, which is follow-up work. |
 
 Nothing in this build records video. Frames are processed in memory and dropped; the only image kept
-is one small crop of the vehicle around each confirmed plate (see `device/photo.py`), deleted once uploaded.
+is one small crop of the vehicle around each confirmed plate (see `device/photo.py`), with faces blurred
+on the device (`device/faces.py`), deleted once uploaded.
 
 ## Shopping list (Amazon)
 
