@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+# for tests/test_backend_integration.py (runs the real backend in-process)
+-r ../alpr-backend/requirements.txt

@@ -1,0 +1,27 @@
+[Unit]
+Description=Dash ALPR device
+After=network-online.target gpsd.service chrony.service
+Wants=network-online.target
+
+[Service]
+User=alpr
+Environment=ALPR_HOME=/var/lib/alpr-device
+# current -> releases/<version>; the updater switches it. Put local settings (blocked states, etc.) in
+# a drop-in (sudo systemctl edit alpr-device), which updates never touch.
+WorkingDirectory=/opt/alpr-device/current
+# GPS comes through gpsd, which reads the port named in /etc/default/gpsd (GY-GPS6MV2 on the GPIO
+# UART: /dev/ttyAMA0 on a Pi 5, /dev/serial0 on a Pi 4). Without gpsd use --gps uart instead.
+ExecStart=/opt/alpr-device/.venv/bin/python -m device run --source picam --gps gpsd
+SupplementaryGroups=dialout gpio
+# Status LED on GPIO17 (pin 11). lgpio needs a writable working dir for its scratch files.
+Environment=LG_WD=/var/lib/alpr-device
+Restart=always
+RestartSec=5
+# The device has no reason to touch anything else.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/alpr-device
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

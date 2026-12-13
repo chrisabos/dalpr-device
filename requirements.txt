@@ -1,0 +1,7 @@
+# Device runtime (laptop or Raspberry Pi OS 64-bit)
+fast-alpr[onnx]>=0.4
+opencv-python-headless>=4.9
+shapely>=2.0
+pyserial>=3.5
+# Pi only, installed from apt instead: python3-picamera2
+# BLE phone relay (Pi only, optional): bless>=0.2

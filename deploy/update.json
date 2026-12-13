@@ -1,0 +1,6 @@
+{
+  "repo": "chrisabos/dalpr-device",
+  "enabled": true,
+  "idle_minutes": 5,
+  "max_speed_mps": 1.0
+}

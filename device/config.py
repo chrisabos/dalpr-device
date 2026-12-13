@@ -1,0 +1,112 @@
+"""Device configuration.
+
+Loaded from a JSON file (``--config``, default ``~/.alpr-device/config.json``) with
+``ALPR_*`` environment variables taking precedence. Secrets (the contributor API key)
+live in a separate 0600 file, never in the config.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+DEFAULT_HOME = Path(os.environ.get("ALPR_HOME", Path.home() / ".alpr-device"))
+
+# States where this product does not collect at all. The device refuses to record
+# there; the backend should carry the same list in its jurisdiction rules file.
+DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR", "GA"]
+
+
+@dataclass
+class Config:
+    home: str = str(DEFAULT_HOME)
+    backend_url: str = "http://localhost:8000"
+    device_id: str = ""
+
+    # --- recognition ---
+    detector_model: str = "yolo-v9-t-384-license-plate-end2end"
+    ocr_model: str = "cct-xs-v2-global-model"
+    detector_conf: float = 0.4
+    process_fps: float = 0.0            # cap on frames/s run through the model; 0 = as fast as the CPU allows
+    min_frames: int = 3                 # multi-frame consensus: identical reads needed
+    min_confidence: float = 0.80        # mean OCR confidence of the agreeing reads
+    track_timeout_s: float = 2.0        # a plate unseen this long is finalised
+
+    # --- camera, tuned for driving (see docs/FIELD_TEST.md) ---
+    capture_size: list[int] = field(default_factory=lambda: [4608, 2592])  # full 12 MP sensor (Camera Module 3)
+    # Region of interest as fractions of the frame [x, y, w, h]. Plates are detected only here, at full
+    # sensor resolution, so a distant plate keeps its pixels instead of being shrunk with the whole frame.
+    # Default: the lower-middle band where the car ahead, the next lanes and parked cars appear.
+    roi: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
+    shutter_us: int = 1000              # fixed 1/1000 s: sharp plates on parked cars at ~30 mph
+    max_gain: float = 16.0              # gain rises (up to this) instead of the shutter slowing down
+    target_luma: float = 110.0          # mean brightness the gain loop aims for (0-255)
+    lens_position: float | None = 0.15  # dioptres; 0.15 = focus at ~6.7 m. None for fixed-focus lenses
+
+    # --- GPS ---
+    max_fix_age_s: float = 3.0          # older fix => do not record
+    max_hdop: float = 5.0               # worse precision => do not record
+
+    # --- status LED ---
+    led_pin: int = 17                   # BCM GPIO number (17 = physical pin 11); -1 = no LED
+
+    # --- policy ---
+    blocked_states: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_STATES))
+    border_buffer_m: float = 2000.0     # treat this close to a blocked state as inside it
+    retention_days: int = 21            # purge everything older, sent or not
+    server_max_age_days: int = 3        # backend rejects older sightings; stop retrying them
+    dedupe_window_s: int = 600          # same plate within 10 min ...
+    dedupe_radius_m: float = 200.0      # ... and 200 m is a repeat read (matches backend)
+
+    # --- sync ---
+    batch_size: int = 200               # backend accepts up to 500
+    sync_interval_s: float = 30.0
+    http_timeout_s: float = 15.0
+    ble_relay_port: int = 0             # >0: also offer batches to a phone relay on this TCP port (dev)
+
+    @property
+    def db_path(self) -> Path:
+        return Path(self.home) / "queue.sqlite3"
+
+    @property
+    def key_path(self) -> Path:
+        return Path(self.home) / "api_key"
+
+    @classmethod
+    def load(cls, path: str | os.PathLike | None = None) -> "Config":
+        data: dict = {}
+        p = Path(path) if path else DEFAULT_HOME / "config.json"
+        if p.exists():
+            data = json.loads(p.read_text())
+        cfg = cls(**{k: v for k, v in data.items() if k in {f.name for f in fields(cls)}})
+        for f in fields(cls):
+            env = os.environ.get("ALPR_" + f.name.upper())
+            if env is None:
+                continue
+            if f.name == "blocked_states":
+                setattr(cfg, f.name, [s.strip().upper() for s in env.split(",") if s.strip()])
+            else:
+                cur = getattr(cfg, f.name)
+                setattr(cfg, f.name, type(cur)(env) if not isinstance(cur, bool) else env.lower() in ("1", "true"))
+        cfg.blocked_states = [s.upper() for s in cfg.blocked_states]
+        return cfg
+
+    def save(self, path: str | os.PathLike | None = None) -> Path:
+        p = Path(path) if path else Path(self.home) / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(asdict(self), indent=2))
+        return p
+
+    # --- API key: stored separately, owner-read-only ---
+    def read_api_key(self) -> str | None:
+        env = os.environ.get("ALPR_API_KEY")
+        if env:
+            return env
+        return self.key_path.read_text().strip() if self.key_path.exists() else None
+
+    def write_api_key(self, key: str) -> None:
+        self.key_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(key)

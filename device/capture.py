@@ -1,0 +1,177 @@
+"""Frame sources. Frames live in memory only; nothing here writes images to disk.
+
+Each source yields ``(t, frame)`` where ``t`` is seconds on the source's clock: wall
+(monotonic) time for live cameras, the video timeline for files, so a 10-minute clip
+can be processed faster than real time with consistent timestamps.
+
+Every source applies the region of interest (``roi``) before yielding, so the recogniser
+only ever sees the full-resolution crop where plates are expected.
+"""
+from __future__ import annotations
+
+import math
+import time
+from typing import Iterator
+
+
+def roi_pixels(roi: list[float] | None, width: int, height: int, align: int = 2) -> tuple[int, int, int, int]:
+    """ROI fractions [x, y, w, h] -> pixel rect (x, y, w, h), clamped to the frame and even-aligned."""
+    if not roi:
+        return 0, 0, width, height
+    fx, fy, fw, fh = roi
+    if not (0 <= fx < 1 and 0 <= fy < 1 and 0 < fw <= 1 and 0 < fh <= 1):
+        raise ValueError(f"roi out of range: {roi}")
+    x, y = int(fx * width) // align * align, int(fy * height) // align * align
+    w = min(int(fw * width), width - x) // align * align
+    h = min(int(fh * height), height - y) // align * align
+    return x, y, w, h
+
+
+def crop(frame, roi: list[float] | None):
+    if not roi:
+        return frame
+    h, w = frame.shape[:2]
+    x, y, cw, ch = roi_pixels(roi, w, h)
+    return frame[y:y + ch, x:x + cw]
+
+
+class GainController:
+    """Keeps the shutter fixed and moves analogue gain to hold a target brightness.
+
+    Auto-exposure would lengthen the shutter in dim light and blur every plate; this trades
+    noise for sharpness instead. Steps are in log space and damped so it doesn't oscillate.
+    """
+
+    def __init__(self, target: float = 110.0, min_gain: float = 1.0, max_gain: float = 16.0,
+                 damping: float = 0.5, deadband: float = 0.1):
+        self.target, self.min, self.max = target, min_gain, max_gain
+        self.damping, self.deadband = damping, deadband
+        self.gain = min(max(4.0, min_gain), max_gain)
+
+    def update(self, mean_luma: float) -> float:
+        ratio = self.target / max(mean_luma, 1.0)
+        if abs(math.log(ratio)) > self.deadband:
+            self.gain = min(self.max, max(self.min, self.gain * ratio ** self.damping))
+        return self.gain
+
+    @property
+    def saturated(self) -> bool:
+        """True when gain is maxed out: too dark for this shutter (night without IR)."""
+        return self.gain >= self.max
+
+
+def mean_luma(frame) -> float:
+    return float(frame[::16, ::16].mean())  # subsampled; colour average is close enough
+
+
+def open_source(spec: str, cfg):
+    """``picam`` | webcam index (``0``) | path to a video file."""
+    if spec == "picam":
+        return PiCameraSource(cfg)
+    if spec.isdigit():
+        return OpenCvSource(int(spec), cfg, live=True)
+    return OpenCvSource(spec, cfg, live=False)
+
+
+def _throttle(fps: float):
+    period, last = (1.0 / fps if fps > 0 else 0.0), [0.0]
+
+    def ok(now: float) -> bool:
+        if now - last[0] >= period:
+            last[0] = now
+            return True
+        return False
+    return ok
+
+
+class OpenCvSource:
+    """Webcam or video file. Exposure can't be controlled here; ROI and frame-rate cap apply."""
+
+    def __init__(self, src, cfg, live: bool):
+        import cv2
+
+        self.cv2, self.live, self.cfg = cv2, live, cfg
+        self.roi = cfg.roi
+        self.gain = None
+        self.cap = cv2.VideoCapture(src)
+        if not self.cap.isOpened():
+            raise RuntimeError(f"cannot open video source {src!r}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+
+    def frames(self) -> Iterator[tuple[float, object]]:
+        if self.live:
+            ok_to_run = _throttle(self.cfg.process_fps)
+            while True:
+                ok, frame = self.cap.read()
+                if not ok:
+                    return
+                now = time.monotonic()
+                if ok_to_run(now):
+                    yield now, crop(frame, self.roi)
+        else:
+            # Files: sample at process_fps on the video's own timeline (default 5/s), so results
+            # don't depend on how fast this machine is.
+            fps = self.cfg.process_fps or 5.0
+            step = max(1, round(self.fps / fps))
+            i = 0
+            while self.cap.grab():
+                if i % step == 0:
+                    ok, frame = self.cap.retrieve()
+                    if ok:
+                        yield i / self.fps, crop(frame, self.roi)
+                i += 1
+
+    def close(self):
+        self.cap.release()
+
+
+class PiCameraSource:
+    """Raspberry Pi camera via Picamera2, configured for reading plates from a moving car.
+
+    * Full-resolution sensor mode; the ISP crops to the ROI (``ScalerCrop``) and outputs it at
+      native resolution, so no pixels are lost and full 12 MP frames never cross memory.
+    * Fixed fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue
+      gain in dim light instead of slowing the shutter.
+    * Fixed focus at ``lens_position`` (Camera Module 3 autofocus is too slow to chase plates).
+    * No frame-rate cap by default: the loop runs as fast as recognition allows, always on the
+      newest frame.
+    """
+
+    def __init__(self, cfg):
+        from picamera2 import Picamera2  # type: ignore
+        from libcamera import Rectangle, controls  # type: ignore  # noqa: F401
+
+        self.cfg = cfg
+        self.cam = Picamera2()
+        sw, sh = cfg.capture_size
+        x, y, w, h = roi_pixels(cfg.roi, sw, sh, align=16)
+        self.out_size = (w, h)
+        vc = self.cam.create_video_configuration(
+            main={"size": (w, h), "format": "RGB888"},  # BGR byte order, as OpenCV/fast-alpr expect
+            sensor={"output_size": (sw, sh)},
+            buffer_count=3, queue=False)  # queue=False: always hand back the newest frame
+        self.cam.configure(vc)
+        self.gain = GainController(cfg.target_luma, 1.0, cfg.max_gain)
+        ctrl = {"AeEnable": False, "ExposureTime": int(cfg.shutter_us),
+                "AnalogueGain": self.gain.gain, "ScalerCrop": (x, y, w, h),
+                # Allow the sensor's fastest frame period in this mode; the shutter is short anyway.
+                "FrameDurationLimits": (1, 1_000_000)}
+        if cfg.lens_position is not None and "AfMode" in self.cam.camera_controls:
+            ctrl.update({"AfMode": controls.AfModeEnum.Manual, "LensPosition": float(cfg.lens_position)})
+        self.cam.set_controls(ctrl)
+        self.cam.start()
+
+    def frames(self) -> Iterator[tuple[float, object]]:
+        ok_to_run = _throttle(self.cfg.process_fps)
+        n = 0
+        while True:
+            frame = self.cam.capture_array("main")
+            now = time.monotonic()
+            n += 1
+            if n % 5 == 0:  # adjust gain a few times a second
+                self.cam.set_controls({"AnalogueGain": self.gain.update(mean_luma(frame))})
+            if ok_to_run(now):
+                yield now, frame
+
+    def close(self):
+        self.cam.stop()

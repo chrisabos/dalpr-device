@@ -1,0 +1,20 @@
+[Unit]
+Description=Install a signed alpr-device update from GitHub when the car is idle
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ALPR_HOME=/var/lib/alpr-device
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/alpr-device/current
+ExecStart=/opt/alpr-device/.venv/bin/python -m device update
+# Root, to restart alpr-device and write /opt/alpr-device, and nothing more.
+ProtectSystem=strict
+ReadWritePaths=/opt/alpr-device
+ReadOnlyPaths=/etc/alpr-device /var/lib/alpr-device
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=30min
+Nice=10

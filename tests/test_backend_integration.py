@@ -1,0 +1,122 @@
+"""Device -> real backend (FastAPI app from ../alpr-backend, in-process)."""
+import io
+import os
+import sys
+import urllib.error
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(os.environ.get("ALPR_BACKEND_DIR", Path(__file__).resolve().parents[2] / "alpr-backend"))
+if not (BACKEND / "app" / "main.py").exists():
+    pytest.skip("alpr-backend not found next to alpr-device", allow_module_level=True)
+pytest.importorskip("fastapi")
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["ADMIN_API_KEY"] = "test-admin"
+sys.path.insert(0, str(BACKEND))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from device.agent import Agent  # noqa: E402
+from device.config import Config  # noqa: E402
+from device.gps import StaticGps  # noqa: E402
+from device.recognizer import PlateRead, ScriptedRecognizer  # noqa: E402
+from device.store import Store  # noqa: E402
+from device.sync import HttpTransport, Syncer  # noqa: E402
+
+
+@pytest.fixture
+def client():
+    from app import auth, models  # noqa: F401
+    from app.db import Base
+    from app.main import app
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    S = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
+
+    def _db():
+        db = S()
+        try:
+            yield db
+            db.commit()
+        finally:
+            db.close()
+    app.dependency_overrides[auth.get_db] = _db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def opener_for(client):
+    """urllib-compatible opener that sends requests into the in-process app."""
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _open(req, timeout=None):
+        path = req.full_url.split("://", 1)[1].split("/", 1)[1]
+        r = client.request(req.get_method(), "/" + path, content=req.data, headers=dict(req.header_items()))
+        if r.status_code >= 400:
+            raise urllib.error.HTTPError(req.full_url, r.status_code, r.text, {}, io.BytesIO(r.content))
+        return Resp(r.content)
+    return _open
+
+
+def capture(store, plates, where=(30.2672, -97.7431)):
+    rec = ScriptedRecognizer({i: [PlateRead(p, 0.93) for p in plates] for i in range(3)})
+    agent = Agent(Config(), rec, StaticGps(*where), store)
+    for i in range(3):
+        agent.process(None, i * 0.2)
+
+
+def test_device_uploads_to_its_contributor_account(client):
+    key = client.post("/v1/contributors", json={"email": "driver@example.com", "device_id": "dash-1"}).json()["api_key"]
+    store = Store(":memory:")
+    capture(store, ["ABC123", "XYZ789"])
+    http = HttpTransport("http://backend", key, opener=opener_for(client))
+    assert http.available()
+    out = Syncer(store, [http]).sync_once()
+    assert out == {"via": "http", "sent": 2, "results": {"accepted": 2}}
+
+    # A buyer can now find it, proving it landed in the backend under this account.
+    b = client.post("/v1/buyers", json={"email": "repo@example.com", "organization_name": "Acme Recovery",
+                                        "organization_type": "repossession_agency", "license_number": "L1",
+                                        "jurisdiction": "TX", "declared_purposes": ["vehicle_repossession"]}).json()
+    client.post(f"/v1/admin/buyers/{b['user_id']}/verify", json={"approve": True}, headers={"X-API-Key": "test-admin"})
+    avail = client.get("/v1/plates/ABC123/availability", params={"purpose": "vehicle_repossession"},
+                       headers={"X-API-Key": b["api_key"]})
+    assert avail.status_code == 200 and avail.json()["available"] is True
+
+
+def test_retry_after_lost_response_is_idempotent(client):
+    key = client.post("/v1/contributors", json={"email": "d@example.com"}).json()["api_key"]
+    store = Store(":memory:")
+    capture(store, ["ABC123"])
+    http = HttpTransport("http://backend", key, opener=opener_for(client))
+    batch = store.next_batch(10)
+    http.submit(batch)                       # server stored it, but pretend the reply was lost
+    out = Syncer(store, [http]).sync_once()  # device resends the same client_report_id
+    assert out["results"] == {"duplicate": 1}
+    assert store.stats()["sent"] == 1
+
+
+def test_bad_key_stops_sync(client):
+    store = Store(":memory:")
+    capture(store, ["ABC123"])
+    out = Syncer(store, [HttpTransport("http://backend", "alpr_wrong", opener=opener_for(client))]).sync_once()
+    assert out["error"] == "auth" and store.stats()["pending"] == 1
+
+
+def test_device_and_backend_normalise_identically(client):
+    key = client.post("/v1/contributors", json={"email": "e@example.com"}).json()["api_key"]
+    store = Store(":memory:")
+    store.add("AB12CD", 0.9, datetime.now(timezone.utc), 30.2672, -97.7431, "TX")
+    res = HttpTransport("http://backend", key, opener=opener_for(client)).submit(store.next_batch(10))
+    assert res[0]["result"] == "accepted"

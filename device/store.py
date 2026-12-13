@@ -1,0 +1,150 @@
+"""Local SQLite queue of confirmed sightings.
+
+* Only text is stored: plate, confidence, UTC time, lat/lon, state. Never images.
+* Repeat reads (same plate within ``dedupe_window_s`` and ``dedupe_radius_m``) are dropped
+  here, so the device doesn't upload what the backend would mark ``duplicate``.
+* Each row's id is a UUID used as the backend's ``client_report_id``, so a retried upload
+  is idempotent even if the first attempt's response was lost.
+* ``purge`` deletes everything older than the retention window (21 days), sent or not,
+  and deletes uploaded rows as soon as they're no longer needed for dedupe.
+  ``secure_delete`` overwrites deleted rows on disk.
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .geo import haversine_m
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sightings (
+    id            TEXT PRIMARY KEY,          -- client_report_id
+    plate         TEXT NOT NULL,
+    confidence    REAL,
+    observed_at   TEXT NOT NULL,             -- ISO-8601 UTC
+    observed_ts   REAL NOT NULL,             -- unix seconds, for range queries
+    lat           REAL NOT NULL,
+    lon           REAL NOT NULL,
+    jurisdiction  TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending',  -- pending|sent|rejected|expired
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    server_result TEXT,
+    server_reason TEXT,
+    sent_ts       REAL
+);
+CREATE INDEX IF NOT EXISTS ix_plate_ts ON sightings(plate, observed_ts);
+CREATE INDEX IF NOT EXISTS ix_status_ts ON sightings(status, observed_ts);
+"""
+
+DAY = 86_400
+
+
+class Store:
+    def __init__(self, path: str | Path, *, retention_days: int = 21, server_max_age_days: int = 3,
+                 dedupe_window_s: int = 600, dedupe_radius_m: float = 200.0):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.retention_s = retention_days * DAY
+        self.server_max_age_s = server_max_age_days * DAY
+        self.window_s, self.radius_m = dedupe_window_s, dedupe_radius_m
+        self._lock = threading.Lock()
+        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")      # survives power cuts (ignition off)
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.execute("PRAGMA secure_delete=ON")
+        self.db.executescript(SCHEMA)
+
+    # ------------------------------------------------------------------ write
+    def add(self, plate: str, confidence: float | None, observed_at: datetime, lat: float, lon: float,
+            jurisdiction: str) -> tuple[str, str | None]:
+        """Returns (result, id). result is 'queued' or 'duplicate'."""
+        if observed_at.tzinfo is None:
+            raise ValueError("observed_at must be timezone-aware")
+        ts = observed_at.timestamp()
+        with self._lock:
+            for row in self.db.execute(
+                    "SELECT id, lat, lon FROM sightings WHERE plate=? AND observed_ts BETWEEN ? AND ?",
+                    (plate, ts - self.window_s, ts + self.window_s)):
+                if haversine_m(lat, lon, row["lat"], row["lon"]) <= self.radius_m:
+                    return "duplicate", row["id"]
+            sid = str(uuid.uuid4())
+            self.db.execute(
+                "INSERT INTO sightings(id, plate, confidence, observed_at, observed_ts, lat, lon, jurisdiction)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (sid, plate, confidence, observed_at.astimezone(timezone.utc).isoformat(), ts,
+                 round(lat, 6), round(lon, 6), jurisdiction))
+            return "queued", sid
+
+    # ------------------------------------------------------------------ sync
+    def next_batch(self, limit: int, now: float | None = None) -> list[dict]:
+        """Oldest pending sightings, in backend ``SightingIn`` shape (plus ``client_report_id``)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            # The backend refuses sightings older than its max age; stop trying to send them.
+            self.db.execute("UPDATE sightings SET status='expired' WHERE status='pending' AND observed_ts < ?",
+                            (now - self.server_max_age_s,))
+            rows = self.db.execute(
+                "SELECT * FROM sightings WHERE status='pending' ORDER BY observed_ts LIMIT ?", (limit,)).fetchall()
+        return [{"client_report_id": r["id"], "plate": r["plate"], "confidence": r["confidence"],
+                 "observed_at": r["observed_at"], "lat": r["lat"], "lon": r["lon"],
+                 "jurisdiction": r["jurisdiction"]} for r in rows]
+
+    def apply_results(self, batch: list[dict], results: list[dict], now: float | None = None) -> dict:
+        """Map the backend's per-item results back onto the queue."""
+        now = time.time() if now is None else now
+        counts: dict[str, int] = {}
+        by_index = {r["index"]: r for r in results}
+        with self._lock:
+            self.db.execute("BEGIN")
+            for i, item in enumerate(batch):
+                r = by_index.get(i)
+                if r is None:   # not answered: leave pending, count the attempt
+                    self.db.execute("UPDATE sightings SET attempts=attempts+1 WHERE id=?", (item["client_report_id"],))
+                    continue
+                result = r["result"]
+                counts[result] = counts.get(result, 0) + 1
+                status = "rejected" if result == "rejected" else "sent"
+                self.db.execute(
+                    "UPDATE sightings SET status=?, server_result=?, server_reason=?, sent_ts=?, attempts=attempts+1"
+                    " WHERE id=?", (status, result, r.get("reason"), now, item["client_report_id"]))
+            self.db.execute("COMMIT")
+        return counts
+
+    def mark_attempt_failed(self, batch: list[dict]) -> None:
+        with self._lock:
+            self.db.executemany("UPDATE sightings SET attempts=attempts+1 WHERE id=?",
+                                [(b["client_report_id"],) for b in batch])
+
+    # ------------------------------------------------------------------ retention
+    def purge(self, now: float | None = None) -> int:
+        """Delete sightings past retention (any status) and finished ones no longer needed for dedupe."""
+        now = time.time() if now is None else now
+        with self._lock:
+            cur = self.db.execute(
+                "DELETE FROM sightings WHERE observed_ts < ?"
+                " OR (status IN ('sent','rejected','expired') AND observed_ts < ?)",
+                (now - self.retention_s, now - self.window_s))
+            n = cur.rowcount
+        if n:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return n
+
+    # ------------------------------------------------------------------ info
+    def stats(self) -> dict:
+        with self._lock:
+            rows = self.db.execute("SELECT status, COUNT(*) n FROM sightings GROUP BY status").fetchall()
+            oldest = self.db.execute("SELECT MIN(observed_at) FROM sightings").fetchone()[0]
+        return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest}
+
+    def all(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM sightings ORDER BY observed_ts")]
+
+    def close(self) -> None:
+        self.db.close()

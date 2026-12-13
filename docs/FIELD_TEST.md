@@ -1,0 +1,84 @@
+# First field test: a daytime drive past parked cars
+
+Goal: find out how often the device actually reads plates on real streets, at which speeds,
+and what's limiting it (range, blur, light or CPU). Takes about 30 minutes.
+
+## Before you go
+
+1. Device assembled and set up per [HARDWARE.md](HARDWARE.md). Park outside with a clear view of
+   the sky and run `sudo -u alpr /opt/alpr-device/.venv/bin/python -m device gps-check` until it
+   says `OK: fix`. The very first fix of a new GPS module can take 15 minutes; do this the day before.
+2. Check the camera aim at home. Park facing another car about 5 m away and run:
+   ```bash
+   sudo systemctl stop alpr-device
+   cd /opt/alpr-device && sudo -u alpr env ALPR_HOME=/var/lib/alpr-device \
+     .venv/bin/python -m device run --source picam --gps gpsd --no-sync --field-log /tmp/aim.csv
+   ```
+   After about 30 seconds stop it (Ctrl-C) and run `python -m device fieldreport /tmp/aim.csv`. You
+   want `frames_with_plate_pct` near 100 and `confirmed_plates` ≥ 1. If not, the plate is
+   probably outside the ROI: aim the camera a little lower, or widen `roi` in `config.json`.
+3. Pick a route **outside ME, NH, AR and GA** (the device won't run there) with lots of
+   parked cars: a residential street, a parking lot aisle, a downtown block.
+
+## The drive
+
+Start the field log, then drive normally:
+
+```bash
+sudo -u alpr env ALPR_HOME=/var/lib/alpr-device .venv/bin/python -m device run \
+  --source picam --gps gpsd --field-log /var/lib/alpr-device/drive1.csv
+```
+
+(Or add `--field-log` to `ExecStart` in the systemd unit for the day.) Drive three passes of the
+same stretch so you can compare speeds:
+
+| Pass | Speed | What it tests |
+|---|---|---|
+| 1 | 10-15 mph | best case for parked cars |
+| 2 | 25-30 mph | normal residential speed; blur limit for a 1/1000 s shutter |
+| 3 | following traffic, any speed | the car ahead in your lane |
+
+For one pass, have a passenger count the parked cars whose plates face you. That count is your
+ground truth for the read rate.
+
+Don't touch the device while driving.
+
+## Read the results
+
+```bash
+.venv/bin/python -m device fieldreport /var/lib/alpr-device/drive1.csv
+```
+
+| Field | What it tells you | Rough target for a first test |
+|---|---|---|
+| `fps` | frames processed per second | ≥ 4 |
+| `infer_ms_p50` / `_p95` | time per frame in recognition | < 250 ms |
+| `frames_with_plate_pct` | how often a plate was detected at all | depends on traffic |
+| `valid_reads_pct_of_detections` | detected plates that OCR could read | > 50% |
+| `confirmed_plates` | reads that passed the 3-frame check and were queued | compare with your count |
+| `confirmed_per_km` | throughput | |
+| `by_speed` | detections and confirmed reads per speed band | |
+| `gain_p50`, `gain_max` | camera gain; if `gain_max` hit `max_gain` (16), it got too dark | |
+
+**Read rate** for the counted pass = `confirmed_plates` in that pass ÷ cars counted. The log has
+no plate text. Each confirmed read has a short hash in `confirmed_ids` instead, so you can see
+whether the same car was confirmed twice without the log turning into a plate list.
+
+## What to change
+
+| Symptom | Likely cause | Try |
+|---|---|---|
+| Plates detected, few valid reads, worse at speed | motion blur | `"shutter_us": 500` (gain will rise) |
+| Few detections beyond the car ahead | too few pixels per plate | narrower `roi`; lens upgrade A or B in HARDWARE.md |
+| Parked cars on the right missed | ROI too narrow or too high | widen `roi`, e.g. `[0.1, 0.3, 0.9, 0.45]` |
+| `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
+| Many valid reads, few confirmed | plates in view for < 3 frames | `"min_frames": 2` (slightly more OCR errors get through) |
+| `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
+
+Change one thing per drive, so you know what helped.
+
+## Afterwards
+
+The queue uploads as usual when you're back on WiFi. The field log stays on the device; delete
+it when you're done (`rm /var/lib/alpr-device/drive*.csv`). It holds locations and times but no
+plates.
