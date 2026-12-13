@@ -30,8 +30,10 @@ from device.sync import HttpTransport, Syncer  # noqa: E402
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
     from app import auth, models  # noqa: F401
+    from app.config import settings
+    monkeypatch.setattr(settings, "photo_dir", str(tmp_path / "photos"))
     from app.db import Base
     from app.main import app
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -120,3 +122,29 @@ def test_device_and_backend_normalise_identically(client):
     store.add("AB12CD", 0.9, datetime.now(timezone.utc), 30.2672, -97.7431, "TX")
     res = HttpTransport("http://backend", key, opener=opener_for(client)).submit(store.next_batch(10))
     assert res[0]["result"] == "accepted"
+
+
+def test_photo_reaches_the_buyer(client):
+    import numpy as np
+    key = client.post("/v1/contributors", json={"email": "p@example.com"}).json()["api_key"]
+    store = Store(":memory:")
+    frame = np.random.default_rng(1).integers(0, 255, (600, 1000, 3), dtype=np.uint8)
+    rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.9 + i / 100, (450, 400, 550, 440))] for i in range(3)})
+    agent = Agent(Config(), rec, StaticGps(30.2672, -97.7431), store)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    http = HttpTransport("http://backend", key, opener=opener_for(client))
+    out = Syncer(store, [http]).sync_once()
+    assert out["photos"] == 1 and store.stats()["photos_waiting"] == 0
+
+    b = client.post("/v1/buyers", json={"email": "r@example.com", "organization_name": "Acme Recovery",
+                                        "organization_type": "repossession_agency", "license_number": "L1",
+                                        "jurisdiction": "TX", "declared_purposes": ["vehicle_repossession"]}).json()
+    client.post(f"/v1/admin/buyers/{b['user_id']}/verify", json={"approve": True}, headers={"X-API-Key": "test-admin"})
+    h = {"X-API-Key": b["api_key"]}
+    pid = client.post("/v1/purchases", headers=h, json={"plate": "ABC123", "purpose": "vehicle_repossession",
+                                                       "case_reference": "C-1", "idempotency_key": "k-00000001"}
+                      ).json()["purchase_id"]
+    url = client.get(f"/v1/purchases/{pid}", headers=h).json()["photo_url"]
+    img = client.get(url, headers=h)
+    assert img.status_code == 200 and img.content[:3] == b"\xff\xd8\xff"

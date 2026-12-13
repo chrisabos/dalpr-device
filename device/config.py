@@ -42,7 +42,25 @@ class Config:
     shutter_us: int = 1000              # fixed 1/1000 s: sharp plates on parked cars at ~30 mph
     max_gain: float = 16.0              # gain rises (up to this) instead of the shutter slowing down
     target_luma: float = 110.0          # mean brightness the gain loop aims for (0-255)
-    lens_position: float | None = 0.15  # dioptres; 0.15 = focus at ~6.7 m. None for fixed-focus lenses
+    lens_position: float | None = 0.15  # dioptres; focus when focus_mode is "fixed" (0.15 = ~6.7 m). None for fixed-focus lenses
+
+    # --- focus and zoom follow speed (see device/optics.py) ---
+    focus_mode: str = "speed"           # "speed": focus/zoom from GPS speed, sweep when stopped; "fixed": lens_position, no zoom
+    focus_lookahead_s: float = 1.0      # moving: aim at the point the car reaches in this many seconds (30 mph -> 13 m)
+    focus_near_m: float = 4.0           # closest aim distance (and zoom 1x)
+    focus_far_m: float = 15.0           # furthest aim distance (and max_zoom). The stock camera's pixels run out past ~15 m
+    max_zoom: float = 1.5               # software zoom inside the ROI at focus_far_m; 1.0 = never zoom
+    zoom_anchor: list[float] = field(default_factory=lambda: [0.5, 0.4])  # zoom centre within the ROI [x, y]: the road ahead
+    stopped_speed_mps: float = 1.0      # slower than this (about 2 mph) counts as stopped: sweep
+    sweep_distances_m: list[float] = field(default_factory=lambda: [4.0, 8.0, 15.0])  # stopped: rotate through these
+    sweep_dwell_s: float = 1.5          # time at each sweep step; enough frames for multi-frame consensus
+
+    # --- plate photos (see device/photo.py) ---
+    save_photos: bool = True            # keep one small JPEG of the vehicle per saved plate, for buyer review
+    photo_max_width: int = 640          # px; the crop is shrunk to this, never enlarged
+    photo_jpeg_quality: int = 70        # 15-40 KB per photo at 640 px
+    photo_context: float = 4.0          # crop width as a multiple of the plate's width (about a car's rear)
+    photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
     # --- GPS ---
     max_fix_age_s: float = 3.0          # older fix => do not record
@@ -50,6 +68,14 @@ class Config:
 
     # --- status LED ---
     led_pin: int = 17                   # BCM GPIO number (17 = physical pin 11); -1 = no LED
+
+    # --- parked uploads (see device/power.py and docs/HARDWARE.md "Uploading after you park") ---
+    power_sense: str = "none"           # how the device knows the car is on: "lifepo4wered" (UPS HAT), "gpio", "none"
+    power_sense_pin: int = -1           # power_sense "gpio": BCM pin (X728: 6; optocoupler: 27 = physical pin 13)
+    power_sense_on_level: str = "low"   # power_sense "gpio": pin level while the car is on
+    park_grace_s: float = 20.0          # car off this long counts as parked (cranking, quick stops don't)
+    park_upload_max_s: float = 900.0    # keep uploading at most this long after parking; set the timer relay longer
+    park_poweroff: bool = True          # then power the Pi off cleanly (needs deploy/50-alpr-poweroff.rules)
 
     # --- policy ---
     blocked_states: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_STATES))

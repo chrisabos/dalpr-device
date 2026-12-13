@@ -11,6 +11,9 @@ Two paths, tried in order each cycle:
 Errors are classified so the queue is never corrupted: a network failure leaves the batch
 pending (retried later, idempotent via ``client_report_id``); an auth failure stops sync
 until the device is re-registered.
+
+Photos go after the sightings, over HTTPS only (``PUT /v1/sightings/{id}/photo``): the BLE
+relay is too slow for images, so when only the phone relay is up they wait for WiFi/hotspot.
 """
 from __future__ import annotations
 
@@ -54,10 +57,11 @@ class HttpTransport(Transport):
         self.timeout = timeout
         self._open = opener or urllib.request.urlopen
 
-    def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None):
-        data = json.dumps(body).encode() if body is not None else None
+    def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None,
+                 raw: bytes | None = None, content_type: str = "application/json"):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data, method=method)
-        req.add_header("Content-Type", "application/json")
+        req.add_header("Content-Type", content_type)
         if self.api_key:
             req.add_header("X-API-Key", self.api_key)
         try:
@@ -83,6 +87,10 @@ class HttpTransport(Transport):
 
     def submit(self, sightings: list[dict]) -> list[dict]:
         return self._request("POST", "/v1/sightings", {"sightings": sightings})
+
+    def upload_photo(self, server_id: str, jpeg: bytes) -> dict:
+        """Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change."""
+        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg")
 
 
 class RelayServer:
@@ -170,13 +178,27 @@ class PhoneRelayTransport(Transport):
 
 
 class Syncer:
-    def __init__(self, store: Store, transports: list[Transport], batch_size: int = 200, clock=None):
+    def __init__(self, store: Store, transports: list[Transport], batch_size: int = 200, clock=None,
+                 photos_per_sync: int = 50, led=None):
         self.store, self.transports, self.batch_size = store, transports, batch_size
+        self.led = led  # status LED: flashes fast while data is going out (device/led.py)
+        self.photos_per_sync = photos_per_sync
         self.clock = clock  # GpsClock or None (system clock)
         self.auth_failed = False
 
     def sync_once(self) -> dict:
         """Drain the queue through the first available path. Returns a summary."""
+        try:
+            return self._sync_once()
+        finally:
+            if self.led is not None:
+                self.led.uploading(False)
+
+    def _busy(self):
+        if self.led is not None:
+            self.led.uploading(True)
+
+    def _sync_once(self) -> dict:
         summary: dict = {"via": None, "sent": 0, "results": {}}
         if self.auth_failed:
             summary["error"] = "auth"
@@ -186,6 +208,7 @@ class Syncer:
                 continue
             summary["via"] = t.name
             while batch := self.store.next_batch(self.batch_size, now=self.clock.now() if self.clock else None):
+                self._busy()
                 try:
                     results = t.submit(batch)
                 except Unavailable as e:
@@ -204,7 +227,38 @@ class Syncer:
                     return summary
                 for k, v in self.store.apply_results(batch, results).items():
                     summary["results"][k] = summary["results"].get(k, 0) + v
+                # Rejected rows are purged soon after (they hold plate text); keep why, for `device drives`.
+                for r in results:
+                    if r.get("result") == "rejected":
+                        why = str(r.get("reason") or "unknown")[:120]
+                        reasons = summary.setdefault("rejected_reasons", {})
+                        reasons[why] = reasons.get(why, 0) + 1
+                        log.warning("server rejected a sighting: %s", why)
                 summary["sent"] += len(batch)
             else:
+                self._upload_photos(t, summary)
                 return summary  # queue drained
         return summary
+
+    def _upload_photos(self, t: Transport, summary: dict) -> None:
+        if not hasattr(t, "upload_photo") or self.photos_per_sync <= 0:
+            return
+        for p in self.store.next_photos(self.photos_per_sync):
+            self._busy()
+            try:
+                t.upload_photo(p["server_id"], p["jpeg"])
+            except Unavailable as e:
+                log.info("photo upload paused: %s", e)
+                return
+            except AuthError as e:
+                log.error("auth failed: %s", e)
+                self.auth_failed = True
+                summary["error"] = "auth"
+                return
+            except Exception as e:  # 404 purged / 409 newer photo exists / 413 too big: won't change
+                log.warning("photo refused, dropping it: %s", e)
+                self.store.photo_done(p["id"])
+                summary["photos_dropped"] = summary.get("photos_dropped", 0) + 1
+                continue
+            self.store.photo_done(p["id"])
+            summary["photos"] = summary.get("photos", 0) + 1

@@ -4,6 +4,9 @@ A single frame's OCR is noisy. A plate is only *confirmed* when the same normali
 has been read in at least ``min_frames`` frames, with mean confidence >= ``min_confidence``,
 while the plate is in view. One confirmed read is emitted per pass of a vehicle; the
 plate's track ends after ``track_timeout_s`` without a sighting.
+
+When photos are on, each track also keeps a crop of the vehicle from its single best frame
+(highest OCR confidence so far); the confirmed read carries it as ``photo``.
 """
 from __future__ import annotations
 
@@ -18,6 +21,8 @@ class _Track:
     last_seen: float
     confs: list[float] = field(default_factory=list)
     emitted: bool = False
+    best_conf: float = -1.0
+    photo: object = None   # vehicle crop (numpy) from the best frame so far
 
 
 @dataclass(frozen=True)
@@ -26,14 +31,17 @@ class Confirmed:
     confidence: float
     seen_at: float   # monotonic time of the confirming frame
     frames: int
+    photo: object = None  # vehicle crop from the best frame, or None
 
 
 class Consensus:
-    def __init__(self, min_frames: int = 3, min_confidence: float = 0.8, track_timeout_s: float = 2.0):
+    def __init__(self, min_frames: int = 3, min_confidence: float = 0.8, track_timeout_s: float = 2.0,
+                 photos: bool = False, photo_context: float = 4.0):
         self.min_frames, self.min_conf, self.timeout = min_frames, min_confidence, track_timeout_s
+        self.photos, self.photo_context = photos, photo_context
         self.tracks: dict[str, _Track] = {}
 
-    def update(self, reads: list[PlateRead], now: float) -> list[Confirmed]:
+    def update(self, reads: list[PlateRead], now: float, frame=None) -> list[Confirmed]:
         out: list[Confirmed] = []
         for text in [t for t, tr in self.tracks.items() if now - tr.last_seen > self.timeout]:
             del self.tracks[text]
@@ -41,9 +49,15 @@ class Consensus:
             tr = self.tracks.setdefault(r.text, _Track(now, now))
             tr.last_seen = now
             tr.confs.append(r.confidence)
+            if self.photos and not tr.emitted and r.confidence > tr.best_conf and r.box is not None:
+                from .photo import crop_vehicle
+                c = crop_vehicle(frame, r.box, self.photo_context)
+                if c is not None:
+                    tr.best_conf, tr.photo = r.confidence, c
             if not tr.emitted and len(tr.confs) >= self.min_frames:
                 mean = sum(tr.confs) / len(tr.confs)
                 if mean >= self.min_conf:
                     tr.emitted = True
-                    out.append(Confirmed(r.text, round(mean, 4), now, len(tr.confs)))
+                    out.append(Confirmed(r.text, round(mean, 4), now, len(tr.confs), tr.photo))
+                    tr.photo = None  # handed over; don't hold frames for the rest of the pass
         return out
