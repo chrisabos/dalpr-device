@@ -1,0 +1,129 @@
+import numpy as np
+
+from device.agent import Agent
+from device.config import Config
+from device.consensus import Consensus
+from device.gps import StaticGps
+from device.photo import context_box, crop_vehicle, encode_jpeg
+from device.recognizer import PlateRead, ScriptedRecognizer
+from device.store import Store
+
+AUSTIN = (30.2672, -97.7431)
+
+
+def test_context_box_is_vehicle_sized_and_clamped():
+    x1, y1, x2, y2 = context_box((450, 400, 550, 440), 1000, 600)
+    assert x2 - x1 == 400 and y1 < 400 and y2 > 440       # 4x plate width, plate in lower part
+    assert context_box((0, 0, 100, 40), 1000, 600)[0] == 0  # clamped at the frame edge
+    assert context_box(None, 1000, 600) is None
+
+
+def test_crop_is_a_copy_not_the_whole_frame():
+    f = np.zeros((600, 1000, 3), np.uint8)
+    c = crop_vehicle(f, (450, 400, 550, 440))
+    assert c.shape[1] == 400 and c.shape[0] < 600
+    f[:] = 255
+    assert c.max() == 0                                    # camera buffer reuse can't change it
+
+
+def test_jpeg_is_small_and_has_no_exif():
+    img = np.random.default_rng(0).integers(0, 255, (900, 1600, 3), dtype=np.uint8)
+    j = encode_jpeg(img, max_width=640, quality=70)
+    assert j[:3] == b"\xff\xd8\xff" and b"Exif" not in j[:64]
+    import cv2
+    assert cv2.imdecode(np.frombuffer(j, np.uint8), cv2.IMREAD_COLOR).shape[1] == 640
+
+
+def test_consensus_keeps_best_frame():
+    c = Consensus(min_frames=3, min_confidence=0.8, photos=True)
+    frames = [np.full((600, 1000, 3), v, np.uint8) for v in (10, 200, 50)]
+    out = []
+    for i, (f, conf) in enumerate(zip(frames, (0.85, 0.97, 0.9))):
+        out += c.update([PlateRead("ABC123", conf, (450, 400, 550, 440))], i * 0.1, f)
+    assert len(out) == 1 and out[0].photo.mean() == 200
+
+
+def test_agent_queues_photo_and_can_be_turned_off():
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    for on in (True, False):
+        rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, (450, 400, 550, 440))] for i in range(3)})
+        store = Store(":memory:")
+        agent = Agent(Config(save_photos=on), rec, StaticGps(*AUSTIN), store)
+        for i in range(3):
+            agent.process(frame, i * 0.2)
+        assert len(store.photo_ids()) == (1 if on else 0)
+
+
+# ------------------------------------------------------------------ face blurring (device/faces.py)
+import pytest
+
+from device import faces
+from device.photo import make_photo, plate_in_crop
+
+
+def test_face_model_is_bundled_and_loads():
+    assert faces.MODEL.is_file() and faces.MODEL.stat().st_size > 100_000
+    assert faces.available()
+    assert faces.detect(np.full((240, 400, 3), 128, np.uint8)) == []    # nothing to find in a flat image
+
+
+def test_plate_in_crop_matches_the_crop():
+    box = (450, 400, 550, 440)
+    cx1, cy1, _, _ = context_box(box, 1000, 600)
+    assert plate_in_crop(box, 1000, 600) == (450 - cx1, 400 - cy1, 550 - cx1, 440 - cy1)
+
+
+def _textured(h=240, w=400):
+    return np.random.default_rng(1).integers(0, 255, (h, w, 3), dtype=np.uint8)
+
+
+def test_obscure_destroys_the_face_and_keeps_the_plate_sharp():
+    img = _textured()
+    orig = img.copy()
+    face, plate = (60, 40, 120, 110), (150, 170, 250, 200)
+    faces.obscure(img, [face, (140, 160, 260, 210)], protect=plate)   # 2nd box is a false alarm on the plate
+    x1, y1, x2, y2 = face
+    assert np.abs(img[y1:y2, x1:x2].astype(int) - orig[y1:y2, x1:x2]).mean() > 30   # face changed a lot
+    assert img[y1:y2, x1:x2].std() < orig[y1:y2, x1:x2].std() / 3                    # and detail is gone
+    px1, py1, px2, py2 = plate
+    assert (img[py1:py2, px1:px2] == orig[py1:py2, px1:px2]).all()                   # plate untouched
+    assert (img[:, 310:] == orig[:, 310:]).all()                                        # rest untouched
+
+
+def test_make_photo_blurs_what_the_detector_finds(monkeypatch):
+    monkeypatch.setattr(faces, "detect", lambda img: [(60, 40, 120, 110)])
+    crop = _textured()
+    jpeg, n = make_photo(crop, (150, 170, 250, 200), max_width=640, quality=90)
+    assert n == 1 and jpeg[:3] == b"\xff\xd8\xff"
+    import cv2
+    out = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert out[40:110, 60:120].std() < crop[40:110, 60:120].std() / 3
+    assert (crop == _textured()).all()                    # the caller's crop isn't modified
+
+
+def test_no_face_check_means_no_photo_but_the_sighting_is_kept(monkeypatch):
+    def broken(img):
+        raise faces.FaceCheckUnavailable("model missing")
+    monkeypatch.setattr(faces, "detect", broken)
+    with pytest.raises(faces.FaceCheckUnavailable):
+        make_photo(_textured())
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, (450, 400, 550, 440))] for i in range(3)})
+    store = Store(":memory:")
+    agent = Agent(Config(save_photos=True), rec, StaticGps(*AUSTIN), store)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    assert store.photo_ids() == [] and agent.counters.queued == 1
+    assert agent.counters.photos_no_face_check == 1
+
+
+def test_agent_photo_goes_through_face_blur(monkeypatch):
+    seen = []
+    monkeypatch.setattr(faces, "detect", lambda img: seen.append(img.shape) or [(10, 10, 40, 40)])
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, (450, 400, 550, 440))] for i in range(3)})
+    agent = Agent(Config(save_photos=True), rec, StaticGps(*AUSTIN), Store(":memory:"))
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    assert seen and seen[0][1] == 400        # ran on the full-resolution crop, before shrinking
+    assert agent.counters.faces_blurred == 1

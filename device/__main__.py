@@ -3,9 +3,11 @@
     python -m device register --backend URL --email you@example.com
     python -m device run --source demo/clip.mp4 --sim-gps demo/route.csv
     python -m device run --source 0 --sim-gps demo/route.csv     # webcam
-    python -m device run --source picam --gps gpsd               # Raspberry Pi
+    python -m device run --source picam --gps gpsd               # Raspberry Pi (add --no-photos for text only)
     python -m device gps-check --gps uart                        # test a GPIO-wired GPS (GY-GPS6MV2)
     python -m device led-test                                    # blink the status LED (GPIO17, pin 11)
+    python -m device power-check                                 # is the car on? (uploading after you park)
+    python -m device drives                                      # what the last drives saved, and why not
     python -m device sync | status | purge
     sudo python -m device update [--check | --force | --rollback]   # signed updates from GitHub
 """
@@ -55,8 +57,38 @@ def cmd_register(cfg, a):
 
 
 def cmd_status(cfg, a):
-    print(json.dumps({"device_id": cfg.device_id, "backend": cfg.backend_url,
-                      "registered": cfg.read_api_key() is not None, "queue": _store(cfg).stats()}, indent=2))
+    from .drivelog import latest
+    out = {"device_id": cfg.device_id, "backend": cfg.backend_url, "home": cfg.home,
+           "registered": cfg.read_api_key() is not None}
+    if not cfg.db_path.exists():
+        # Don't create an empty queue somewhere else and report it as the device's.
+        out["queue"] = f"no queue at {cfg.db_path}: is ALPR_HOME set? The service uses /var/lib/alpr-device"
+    else:
+        out["queue"] = _store(cfg).stats()
+    last = latest(Path(cfg.home) / "drives", 1)
+    out["last_run"] = ({k: last[0].get(k) for k in ("started", "updated", "ended", "verdict")} if last else None)
+    print(json.dumps(out, indent=2))
+
+
+def cmd_drives(cfg, a):
+    from .drivelog import latest
+    runs = latest(Path(cfg.home) / "drives", a.n)
+    if not runs:
+        print(f"no drive summaries in {Path(cfg.home) / 'drives'} (is ALPR_HOME set? the service uses "
+              "/var/lib/alpr-device; summaries start with version 0.2.1)")
+        return 1
+    if a.json:
+        print(json.dumps(runs, indent=2))
+        return 0
+    for d in runs:
+        g = d.get("gps", {})
+        print(f"{d['started']} -> {d.get('ended') or d['updated'] + ' (power cut or still running)'}  v{d['version']}")
+        print(f"  {d['verdict']}")
+        print(f"  frames read {d['frames_read']}, not read {d['frames_not_read'] or 0}; states {d['frames_by_state'] or '-'}")
+        print(f"  GPS: fresh {g.get('frames_fresh_fix', 0)}, none {g.get('frames_no_fix', 0)}, stale "
+              f"{g.get('frames_stale_fix', 0)}, poor HDOP {g.get('frames_poor_hdop', 0)}; first fix after "
+              f"{g.get('first_fix_after_s')} s; max HDOP {g.get('hdop_max')}; max satellites {g.get('sats_used_max')}")
+    return 0
 
 
 def cmd_purge(cfg, a):
@@ -76,7 +108,8 @@ def cmd_sync(cfg, a):
         deadline = time.monotonic() + a.wait_phone
         while not relay.connected and time.monotonic() < deadline:
             time.sleep(0.2)
-    print(json.dumps(Syncer(_store(cfg), _transports(cfg, relay), cfg.batch_size).sync_once()))
+    print(json.dumps(Syncer(_store(cfg), _transports(cfg, relay), cfg.batch_size,
+                            photos_per_sync=cfg.photos_per_sync).sync_once()))
     if relay:
         relay.close()
 
@@ -133,6 +166,15 @@ def cmd_led_test(cfg, a):
     if isinstance(led, NullLed):
         print(f"no LED: led_pin={cfg.led_pin}. Is python3-gpiozero installed and the user in the gpio group?")
         return 1
+    if a.upload:
+        print(f"GPIO{cfg.led_pin}: fast flashing for 5 s, as while uploading")
+        try:
+            led.uploading(True)
+            time.sleep(5)
+            led.uploading(False)
+        finally:
+            led.close()
+        return 0
     print(f"blinking GPIO{cfg.led_pin} (physical pin 11 for GPIO17) {a.times} times, as on a confirmed plate")
     try:
         for _ in range(a.times):
@@ -140,6 +182,30 @@ def cmd_led_test(cfg, a):
             time.sleep(1.0)
     finally:
         led.close()
+    return 0
+
+
+def cmd_power_check(cfg, a):
+    from .power import NullSense, open_sense
+    sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
+    if isinstance(sense, NullSense):
+        print(f"no car-power sense (power_sense={cfg.power_sense!r}). For the LiFePO4wered/Pi+ set "
+              "ALPR_POWER_SENSE=lifepo4wered and check `lifepo4wered-cli get VIN` works for this user (i2c group).")
+        return 1
+    print(f"watching car power ({cfg.power_sense}) for {a.seconds:.0f} s; turn the car on and off. Ctrl-C to stop.")
+    last, end = None, time.monotonic() + a.seconds
+    try:
+        while time.monotonic() < end:
+            on = sense.car_on()
+            if on != last:
+                print(time.strftime("%H:%M:%S"), "car ON" if on else "car OFF (parked after "
+                      f"{cfg.park_grace_s:.0f} s)")
+                last = on
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sense.close()
     return 0
 
 
@@ -153,6 +219,11 @@ def cmd_run(cfg, a):
     store = _store(cfg)
     if a.full_frame:
         cfg.roi = None
+        cfg.focus_mode = "fixed"  # bench tests: whole frame, focus at lens_position, no zoom
+    if a.fixed_focus:
+        cfg.focus_mode = "fixed"
+    if a.no_photos:
+        cfg.save_photos = False
     source = open_source(a.source, cfg)
     is_file = not (a.source == "picam" or a.source.isdigit())
     # Video files run on their own timeline; drive the simulated GPS from it.
@@ -168,52 +239,91 @@ def cmd_run(cfg, a):
     if a.ble:
         from .ble_peripheral import BlePeripheral
         relay = BlePeripheral()
-    syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock)
-    bg = Background(syncer, store, cfg.sync_interval_s, clock=clock).start()
     from .led import open_led
     led = open_led(cfg.led_pin, cfg.home)
     led.hello()
+    syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
+                                           led=led)
+    from .power import ParkWatch, open_sense
+    sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
+    park = ParkWatch(sense, cfg.park_grace_s)
+    parked = False
     agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf), gps, store, led=led)
     # Heartbeat for the updater: idle or not, and proof a new version came up. No plates, no position.
     from . import __version__
     from .activity import ActivityFile
+    from .drivelog import DriveLog
     beat = ActivityFile(Path(cfg.home) / "activity.json", __version__)
     beat.beat(force=True)
+    # Per-run summary (counts only) that survives power cuts: `python -m device drives`.
+    drive = DriveLog(Path(cfg.home) / "drives", __version__, agent.counters)
+    drive.write(force=True)
+    bg = Background(syncer, store, cfg.sync_interval_s, clock=clock, on_sync=drive.add_sync).start()
 
     flog = None
     if a.field_log:
         from .fieldlog import FieldLog
         flog = FieldLog(a.field_log)
     from .capture import mean_luma
+    from .optics import FocusPlanner, zoom_crop
+    planner, applied = FocusPlanner(cfg), {"o": None}
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
     start_utc = datetime.now(timezone.utc)
     logging.info("running; source=%s gps=%s relay=%s", a.source, "sim" if a.sim_gps else a.gps,
                  getattr(relay, "port", "ble" if a.ble else None))
     fps_t0 = time.monotonic()
+    gps_warned = 0.0
     try:
         for t, frame in source.frames():
             if stop["flag"]:
                 break
+            if park.parked():
+                parked = True
+                logging.info("parked: stopped reading plates; uploading for up to %.0f s", cfg.park_upload_max_s)
+                break
             vclock["t"] = t
             fix = gps.latest()
+            # Focus and zoom follow speed; sweep near/mid/far while stopped (device/optics.py).
+            optics = planner.update(fix.speed_mps if fix else None, t)
+            if optics is not applied["o"]:
+                if optics.lens_position is not None:
+                    source.set_lens(optics.lens_position)
+                applied["o"] = optics
+                logging.debug("optics: %s %.1f m, zoom %.2f", optics.mode, optics.distance_m, optics.zoom)
+            frame = zoom_crop(frame, optics.zoom, cfg.zoom_anchor)
             beat.beat(fix.speed_mps if fix else None)
-            if not agent.fence_ok():
-                # Inside (or near) a blocked state: don't run recognition at all.
-                agent.counters.skip("frames_in_blocked_state")
+            drive.gps_tick(fix, cfg.max_fix_age_s, cfg.max_hdop, getattr(gps, "sats_used", None))
+            why = agent.gate()
+            if why:
+                # No usable GPS fix, or inside (or near) a blocked state: don't run recognition at all.
+                agent.counters.skip(why)
+                if why != "frames_in_blocked_state":
+                    led.no_gps()
+                    if time.monotonic() - gps_warned > 60:
+                        gps_warned = time.monotonic()
+                        logging.warning("not reading plates: %s (run `python -m device gps-check`)", why)
+                else:
+                    drive.state_tick(agent.state_now())
+                drive.write()
                 if not is_file:
                     time.sleep(1)
                 continue
+            drive.state_tick(agent.state_now())
             utc = start_utc + timedelta(seconds=t) if is_file else None
             confirmed_before = agent.counters.confirmed
             agent.process(frame, t, utc)
             if agent.counters.confirmed > confirmed_before:
                 beat.plate()
+                drive.write(force=True)
+            else:
+                drive.write()
             if flog:
                 lf, g = agent.last_frame, getattr(source, "gain", None)
                 flog.write(fix=gps.latest(), infer_ms=lf["infer_ms"], detections=lf["detections"],
                            reads=lf["reads"], confirmed=lf["confirmed"], gain=g.gain if g else None,
-                           luma=mean_luma(frame), utc=utc)
+                           luma=mean_luma(frame), utc=utc,
+                           focus_m=optics.distance_m if optics.lens_position is not None else None, zoom=optics.zoom)
             if agent.counters.frames % 300 == 0:
                 logging.info("%.1f frames/s processed", 300 / max(time.monotonic() - fps_t0, 1e-9))
                 fps_t0 = time.monotonic()
@@ -221,15 +331,29 @@ def cmd_run(cfg, a):
         pass
     finally:
         source.close()
-        led.close()
         if flog:
             flog.close()
-        if syncer:
-            syncer.sync_once()
         bg.stop()
+        park_result = None
+        if parked:
+            from .power import drain
+            park_result = drain(syncer, store, sense, cfg.park_upload_max_s, on_sync=drive.add_sync)
+            logging.info("parked upload finished: %s, queue %s", park_result, store.stats())
+        elif syncer:
+            syncer.sync_once()
+        sense.close()
+        led.close()
+        drive.close(store.stats())
         c = agent.counters
         print(json.dumps({"frames": c.frames, "confirmed": c.confirmed, "queued": c.queued,
-                          "duplicate": c.duplicate, "skipped": c.skipped, "queue": store.stats()}, indent=2))
+                          "duplicate": c.duplicate, "skipped": c.skipped, "faces_blurred": c.faces_blurred,
+                          "photos_no_face_check": c.photos_no_face_check, "queue": store.stats()}, indent=2))
+    if park_result == "car_on":
+        return 0  # car back on before the upload finished: systemd restarts the service and reading resumes
+    if parked and cfg.park_poweroff and not a.no_poweroff:
+        from .power import poweroff
+        logging.info("powering off")
+        poweroff()
 
 
 def main(argv=None):
@@ -253,7 +377,13 @@ def main(argv=None):
     run.add_argument("--ble", action="store_true", help="offer the BLE phone relay (Pi only)")
     run.add_argument("--no-sync", action="store_true")
     run.add_argument("--full-frame", action="store_true", help="detect on the whole frame instead of the ROI")
+    run.add_argument("--fixed-focus", action="store_true",
+                     help="keep focus at lens_position and don't zoom (default: follow speed)")
+    run.add_argument("--no-photos", action="store_true", help="don't keep plate photos (text sightings only)")
     run.add_argument("--field-log", help="CSV of per-frame read stats for field tests (no plate text)")
+    run.add_argument("--no-poweroff", action="store_true", help="after a parked upload, exit instead of powering off")
+    pc = sub.add_parser("power-check", help="show when the device sees the car switch on and off (uploading after you park)")
+    pc.add_argument("--seconds", type=float, default=120)
     gc = sub.add_parser("gps-check", help="test the GPS: wiring, satellites, fix, satellite time")
     gc.add_argument("--gps", default="gpsd", help=gps_help)
     gc.add_argument("--gps-baud", type=int, default=9600)
@@ -263,10 +393,14 @@ def main(argv=None):
     gc.add_argument("--show-position", action="store_true", help="also print lat/lon")
     lt = sub.add_parser("led-test", help="blink the status LED to check its wiring")
     lt.add_argument("--times", type=int, default=5)
+    lt.add_argument("--upload", action="store_true", help="show the uploading pattern instead")
     fr = sub.add_parser("fieldreport", help="summarise a --field-log CSV")
     fr.add_argument("log")
     sy = sub.add_parser("sync")
     sy.add_argument("--wait-phone", type=float, default=10, help="seconds to wait for the phone relay")
+    dr = sub.add_parser("drives", help="what the last runs read, saved and dropped, and why")
+    dr.add_argument("-n", type=int, default=5, help="how many runs to show")
+    dr.add_argument("--json", action="store_true")
     for name in ("status", "purge"):
         sub.add_parser(name)
     sub.add_parser("update", add_help=False, help="install a signed update from GitHub (root; see docs/UPDATES.md)")
@@ -283,7 +417,7 @@ def main(argv=None):
     cfg = Config.load(a.config)
     return {"register": cmd_register, "run": cmd_run, "status": cmd_status, "sync": cmd_sync,
             "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check,
-            "led-test": cmd_led_test, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
+            "led-test": cmd_led_test, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":

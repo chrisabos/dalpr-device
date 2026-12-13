@@ -11,7 +11,9 @@
 | **High-endurance microSD** | Made for dash cams' constant writes. The queue is tiny, but the OS logs. |
 | **No accelerator in the MVP** | CPU is enough at 5 fps. The Hailo AI HAT+ (13 TOPS) is the upgrade path if you want 15-30 fps or a second camera, but it needs the models compiled for Hailo, which is follow-up work. |
 
-Nothing in this build records video or stores images. Frames are processed in memory and dropped.
+Nothing in this build records video. Frames are processed in memory and dropped; the only image kept
+is one small crop of the vehicle around each confirmed plate (see `device/photo.py`), with faces blurred
+on the device (`device/faces.py`), deleted once uploaded.
 
 ## Shopping list (Amazon)
 
@@ -203,8 +205,24 @@ whichever is in range, and the device uploads whenever `/health` answers.
 
 ## Status LED
 
-An LED on GPIO17 gives two quick flashes each time a plate is confirmed (the same multi-frame
-consensus that decides what gets recorded), and one long flash when `run` starts.
+An LED on GPIO17 shows what the device is doing:
+
+| Pattern | Meaning |
+|---|---|
+| one 1 s flash | `run` started |
+| two quick flashes | a plate was confirmed **and saved** to the upload queue |
+| one long (0.8 s) flash | a plate was confirmed but **not saved**; `python -m device drives` says why |
+| three short flickers every 15 s | no usable GPS fix, so plates are **not being read**; run `gps-check` |
+| fast steady flashing (about 6 a second) | data is **uploading**. When it stops, everything that could be sent has gone, so it's safe to switch the car off |
+
+Uploads go over WiFi (home, or a phone hotspot) whenever the backend answers, every 30 s and once more
+when `run` stops. A plate read during an upload shows its own pattern, then the fast flashing picks up
+again. If the car has no WiFi in reach, nothing flashes and the data waits for the next time it has.
+`sudo -u alpr .venv/bin/python -m device led-test --upload` shows the pattern.
+
+Plates are only read when a confirmed plate could be saved: a fresh GPS fix with good precision,
+outside every blocked state and its 2 km border buffer. Without a fix the device can't tell
+whether it is in a blocked state, so it doesn't read at all.
 
 | Part | Pi pin (physical) |
 |---|---|

@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from .geo import haversine_m
 
 FIELDS = ["utc", "lat", "lon", "speed_mps", "infer_ms", "detections", "reads", "confirmed",
-          "confirmed_ids", "gain", "luma"]
+          "confirmed_ids", "gain", "luma", "focus_m", "zoom"]
 
 
 class FieldLog:
@@ -36,14 +36,16 @@ class FieldLog:
         return hashlib.sha256(self._salt + plate.encode()).hexdigest()[:8]
 
     def write(self, *, fix, infer_ms: float, detections: int, reads: int, confirmed: list[str],
-              gain: float | None, luma: float | None, utc: datetime | None = None):
+              gain: float | None, luma: float | None, utc: datetime | None = None,
+              focus_m: float | None = None, zoom: float | None = None):
         self._w.writerow({
             "utc": (utc or datetime.now(timezone.utc)).isoformat(timespec="milliseconds"),
             "lat": f"{fix.lat:.6f}" if fix else "", "lon": f"{fix.lon:.6f}" if fix else "",
             "speed_mps": f"{fix.speed_mps:.1f}" if fix and fix.speed_mps is not None else "",
             "infer_ms": f"{infer_ms:.0f}", "detections": detections, "reads": reads,
             "confirmed": len(confirmed), "confirmed_ids": " ".join(self.plate_id(p) for p in confirmed),
-            "gain": f"{gain:.2f}" if gain is not None else "", "luma": f"{luma:.0f}" if luma is not None else ""})
+            "gain": f"{gain:.2f}" if gain is not None else "", "luma": f"{luma:.0f}" if luma is not None else "",
+            "focus_m": f"{focus_m:.1f}" if focus_m is not None else "", "zoom": f"{zoom:.2f}" if zoom is not None else ""})
 
     def close(self):
         self._f.close()
@@ -82,6 +84,14 @@ def report(path: str) -> dict:
             d = haversine_m(float(prev["lat"]), float(prev["lon"]), float(r["lat"]), float(r["lon"]))
             b["metres"] += d if d < 500 else 0
         prev = r
+    # Which focus distances actually produced plates (logs from before 0.3.1 have no focus_m).
+    focus: dict = defaultdict(lambda: {"frames": 0, "detections": 0, "confirmed": 0})
+    for r in rows:
+        if r.get("focus_m"):
+            f = focus[f"{float(r['focus_m']):.0f} m"]
+            f["frames"] += 1
+            f["detections"] += int(r["detections"])
+            f["confirmed"] += int(r["confirmed"])
     gains = [float(r["gain"]) for r in rows if r["gain"]]
     return {
         "frames": len(rows),
@@ -96,6 +106,7 @@ def report(path: str) -> dict:
         "confirmed_plates": confirmed,
         "confirmed_per_km": round(confirmed / (dist / 1000), 1) if dist > 50 else None,
         "by_speed": {k: {**v, "metres": round(v["metres"])} for k, v in bands.items()},
+        "by_focus": dict(sorted(focus.items(), key=lambda kv: float(kv[0].split()[0]))),
         # If gain sat at max_gain for long stretches, it was too dark for the shutter (dusk/night).
         "gain_p50": statistics.median(gains) if gains else None,
         "gain_max": max(gains) if gains else None,

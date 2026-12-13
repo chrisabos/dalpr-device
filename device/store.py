@@ -1,6 +1,11 @@
 """Local SQLite queue of confirmed sightings.
 
-* Only text is stored: plate, confidence, UTC time, lat/lon, state. Never images.
+* Sightings are text: plate, confidence, UTC time, lat/lon, state.
+* Photos (one small JPEG of the vehicle per sighting, see ``photo.py``) sit in their own
+  ``photos`` table until uploaded, then are deleted. Only the newest photo of a plate is kept:
+  queuing a new one drops any older one of the same plate that hasn't been sent. A photo whose
+  sighting the server didn't accept, or that couldn't be uploaded within ``server_max_age_days``,
+  is deleted too. ``video``/whole frames are never stored.
 * Repeat reads (same plate within ``dedupe_window_s`` and ``dedupe_radius_m``) are dropped
   here, so the device doesn't upload what the backend would mark ``duplicate``.
 * Each row's id is a UUID used as the backend's ``client_report_id``, so a retried upload
@@ -38,6 +43,14 @@ CREATE TABLE IF NOT EXISTS sightings (
 );
 CREATE INDEX IF NOT EXISTS ix_plate_ts ON sightings(plate, observed_ts);
 CREATE INDEX IF NOT EXISTS ix_status_ts ON sightings(status, observed_ts);
+CREATE TABLE IF NOT EXISTS photos (
+    id          TEXT PRIMARY KEY,            -- = sightings.id (client_report_id)
+    plate       TEXT NOT NULL,
+    jpeg        BLOB NOT NULL,
+    created_ts  REAL NOT NULL,               -- = observed_ts of the sighting
+    server_id   TEXT                         -- backend sighting id, once the sighting was accepted
+);
+CREATE INDEX IF NOT EXISTS ix_photos_ready ON photos(server_id);
 """
 
 DAY = 86_400
@@ -62,8 +75,8 @@ class Store:
 
     # ------------------------------------------------------------------ write
     def add(self, plate: str, confidence: float | None, observed_at: datetime, lat: float, lon: float,
-            jurisdiction: str) -> tuple[str, str | None]:
-        """Returns (result, id). result is 'queued' or 'duplicate'."""
+            jurisdiction: str, photo: bytes | None = None) -> tuple[str, str | None]:
+        """Returns (result, id). result is 'queued' or 'duplicate' (a duplicate's photo is dropped)."""
         if observed_at.tzinfo is None:
             raise ValueError("observed_at must be timezone-aware")
         ts = observed_at.timestamp()
@@ -79,6 +92,14 @@ class Store:
                 " VALUES (?,?,?,?,?,?,?,?)",
                 (sid, plate, confidence, observed_at.astimezone(timezone.utc).isoformat(), ts,
                  round(lat, 6), round(lon, 6), jurisdiction))
+            if photo:
+                # Only the latest photo of a plate: older unsent ones of the same plate go.
+                self.db.execute("DELETE FROM photos WHERE plate=? AND created_ts <= ?", (plate, ts))
+                newer = self.db.execute("SELECT 1 FROM photos WHERE plate=? AND created_ts > ?",
+                                        (plate, ts)).fetchone()
+                if not newer:
+                    self.db.execute("INSERT INTO photos(id, plate, jpeg, created_ts) VALUES (?,?,?,?)",
+                                    (sid, plate, sqlite3.Binary(photo), ts))
             return "queued", sid
 
     # ------------------------------------------------------------------ sync
@@ -110,6 +131,11 @@ class Store:
                 result = r["result"]
                 counts[result] = counts.get(result, 0) + 1
                 status = "rejected" if result == "rejected" else "sent"
+                if result in ("accepted", "flagged") and r.get("sighting_id"):
+                    self.db.execute("UPDATE photos SET server_id=? WHERE id=?",
+                                    (r["sighting_id"], item["client_report_id"]))
+                else:  # rejected, or a duplicate of a sighting the server already has: no photo needed
+                    self.db.execute("DELETE FROM photos WHERE id=?", (item["client_report_id"],))
                 self.db.execute(
                     "UPDATE sightings SET status=?, server_result=?, server_reason=?, sent_ts=?, attempts=attempts+1"
                     " WHERE id=?", (status, result, r.get("reason"), now, item["client_report_id"]))
@@ -121,6 +147,28 @@ class Store:
             self.db.executemany("UPDATE sightings SET attempts=attempts+1 WHERE id=?",
                                 [(b["client_report_id"],) for b in batch])
 
+    # ------------------------------------------------------------------ photos
+    def next_photos(self, limit: int) -> list[dict]:
+        """Photos whose sighting the server accepted, oldest first: {id, server_id, jpeg}."""
+        with self._lock:
+            rows = self.db.execute("SELECT id, server_id, jpeg FROM photos WHERE server_id IS NOT NULL"
+                                   " ORDER BY created_ts LIMIT ?", (limit,)).fetchall()
+        return [{"id": r["id"], "server_id": r["server_id"], "jpeg": bytes(r["jpeg"])} for r in rows]
+
+    def photos_ready(self) -> int:
+        """Photos whose sighting the server accepted, still to upload."""
+        with self._lock:
+            return self.db.execute("SELECT COUNT(*) FROM photos WHERE server_id IS NOT NULL").fetchone()[0]
+
+    def photo_done(self, photo_id: str) -> None:
+        """Uploaded, or refused for good: delete it either way."""
+        with self._lock:
+            self.db.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+
+    def photo_ids(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT id FROM photos ORDER BY created_ts")]
+
     # ------------------------------------------------------------------ retention
     def purge(self, now: float | None = None) -> int:
         """Delete sightings past retention (any status) and finished ones no longer needed for dedupe."""
@@ -131,7 +179,13 @@ class Store:
                 " OR (status IN ('sent','rejected','expired') AND observed_ts < ?)",
                 (now - self.retention_s, now - self.window_s))
             n = cur.rowcount
-        if n:
+            # Photos: past the server's age limit (it would refuse them), or their sighting will never
+            # be sent (expired / purged before upload).
+            p = self.db.execute(
+                "DELETE FROM photos WHERE created_ts < ? OR (server_id IS NULL AND id NOT IN"
+                " (SELECT id FROM sightings WHERE status='pending'))",
+                (now - self.server_max_age_s,)).rowcount
+        if n or p:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return n
 
@@ -140,7 +194,8 @@ class Store:
         with self._lock:
             rows = self.db.execute("SELECT status, COUNT(*) n FROM sightings GROUP BY status").fetchall()
             oldest = self.db.execute("SELECT MIN(observed_at) FROM sightings").fetchone()[0]
-        return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest}
+            photos = self.db.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+        return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest, "photos_waiting": photos}
 
     def all(self) -> list[dict]:
         with self._lock:

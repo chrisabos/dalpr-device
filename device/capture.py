@@ -1,4 +1,5 @@
-"""Frame sources. Frames live in memory only; nothing here writes images to disk.
+"""Frame sources. Frames live in memory only; nothing here writes images to disk (the one
+vehicle crop per confirmed plate is made in ``consensus``/``photo``).
 
 Each source yields ``(t, frame)`` where ``t`` is seconds on the source's clock: wall
 (monotonic) time for live cameras, the video timeline for files, so a 10-minute clip
@@ -121,6 +122,11 @@ class OpenCvSource:
                         yield i / self.fps, crop(frame, self.roi)
                 i += 1
 
+    has_focus = False
+
+    def set_lens(self, dioptres: float) -> None:  # webcams/files: no lens to drive
+        pass
+
     def close(self):
         self.cap.release()
 
@@ -132,7 +138,8 @@ class PiCameraSource:
       native resolution, so no pixels are lost and full 12 MP frames never cross memory.
     * Fixed fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue
       gain in dim light instead of slowing the shutter.
-    * Fixed focus at ``lens_position`` (Camera Module 3 autofocus is too slow to chase plates).
+    * Manual focus (Camera Module 3 autofocus is too slow to chase plates): starts at
+      ``lens_position``; with ``focus_mode: speed`` the run loop moves it with ``set_lens``.
     * No frame-rate cap by default: the loop runs as fast as recognition allows, always on the
       newest frame.
     """
@@ -160,6 +167,15 @@ class PiCameraSource:
             ctrl.update({"AfMode": controls.AfModeEnum.Manual, "LensPosition": float(cfg.lens_position)})
         self.cam.set_controls(ctrl)
         self.cam.start()
+
+    @property
+    def has_focus(self) -> bool:
+        return self.cfg.lens_position is not None and "AfMode" in self.cam.camera_controls
+
+    def set_lens(self, dioptres: float) -> None:
+        """Move the focus lens (dioptres = 1 / metres). Takes effect within a frame or two."""
+        if self.has_focus:
+            self.cam.set_controls({"LensPosition": float(dioptres)})
 
     def frames(self) -> Iterator[tuple[float, object]]:
         ok_to_run = _throttle(self.cfg.process_fps)

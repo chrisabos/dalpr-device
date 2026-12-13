@@ -12,8 +12,8 @@ def store(tmp_path):
     return Store(tmp_path / "q.sqlite3")
 
 
-def add(store, plate="ABC123", minutes=0, lat=30.2672, lon=-97.7431):
-    return store.add(plate, 0.9, NOW + timedelta(minutes=minutes), lat, lon, "TX")
+def add(store, plate="ABC123", minutes=0, lat=30.2672, lon=-97.7431, photo=None):
+    return store.add(plate, 0.9, NOW + timedelta(minutes=minutes), lat, lon, "TX", photo=photo)
 
 
 def test_dedupe_same_plate_nearby_within_window(store):
@@ -29,12 +29,56 @@ def test_requires_timezone(store):
         store.add("ABC123", 0.9, datetime(2026, 1, 1), 30, -97, "TX")
 
 
-def test_batch_shape_has_no_image_fields(store):
-    add(store)
+def test_batch_shape_is_text_only(store):
+    """Photos travel separately (PUT .../photo), never inside the sighting batch or the phone relay."""
+    add(store, photo=b"jpeg")
     batch = store.next_batch(10, now=NOW.timestamp())
     assert set(batch[0]) == {"client_report_id", "plate", "confidence", "observed_at", "lat", "lon", "jurisdiction"}
     cols = {r[1]: r[2] for r in store.db.execute("PRAGMA table_info(sightings)")}
-    assert "BLOB" not in cols.values() and not any("image" in c for c in cols)
+    assert "BLOB" not in cols.values() and not any("image" in c or "photo" in c for c in cols)
+
+
+def test_photo_waits_for_acceptance_then_is_deleted_after_upload(store):
+    _, sid = add(store, photo=b"jpeg")
+    assert store.next_photos(10) == []                      # sighting not accepted yet
+    batch = store.next_batch(10, now=NOW.timestamp())
+    store.apply_results(batch, [{"index": 0, "result": "accepted", "sighting_id": "srv1"}], now=NOW.timestamp())
+    [p] = store.next_photos(10)
+    assert p == {"id": sid, "server_id": "srv1", "jpeg": b"jpeg"}
+    # The sent sighting row is purged after the dedupe window; the photo waits for upload.
+    store.purge(now=(NOW + timedelta(minutes=11)).timestamp())
+    assert store.next_photos(10)
+    store.photo_done(sid)
+    assert store.photo_ids() == []
+
+
+def test_photo_dropped_when_server_refuses_or_has_it(store):
+    add(store, photo=b"a"); add(store, plate="DUP1", photo=b"b")
+    batch = store.next_batch(10, now=NOW.timestamp())
+    store.apply_results(batch, [{"index": 0, "result": "rejected", "reason": "GA"},
+                                {"index": 1, "result": "duplicate", "sighting_id": "x"}], now=NOW.timestamp())
+    assert store.photo_ids() == []
+
+
+def test_only_latest_photo_per_plate(store):
+    _, first = add(store, photo=b"old")
+    _, second = add(store, minutes=15, photo=b"new")          # outside dedupe window: a new sighting
+    assert store.photo_ids() == [second]
+    _, third = add(store, plate="XYZ789", photo=b"other")
+    assert set(store.photo_ids()) == {second, third}
+
+
+def test_duplicate_sighting_keeps_no_photo(store):
+    _, sid = add(store, photo=b"a")
+    assert add(store, minutes=2, photo=b"b") == ("duplicate", sid)
+    assert store.photo_ids() == [sid]
+
+
+def test_unsent_photo_purged_with_expired_sighting(store):
+    add(store, photo=b"a")
+    store.next_batch(10, now=(NOW + timedelta(days=4)).timestamp())   # sighting expires
+    store.purge(now=(NOW + timedelta(days=4)).timestamp())
+    assert store.photo_ids() == []
 
 
 def test_apply_results_and_purge_sent(store):

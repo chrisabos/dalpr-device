@@ -96,3 +96,47 @@ def test_phone_offline_reported_as_unavailable():
     assert Syncer(s, [PhoneRelayTransport(relay)]).sync_once()["sent"] == 0
     assert s.stats()["pending"] == 1
     relay.close(); sock.close()
+
+
+class FakeHttp(Fake):
+    def __init__(self, photo_fail=None, **kw):
+        super().__init__("http", **kw)
+        self.photo_fail, self.photos = photo_fail, []
+
+    def submit(self, sightings):
+        self.calls.append(sightings)
+        return [{"index": i, "result": "accepted", "sighting_id": f"s{i}"} for i in range(len(sightings))]
+
+    def upload_photo(self, server_id, jpeg):
+        if self.photo_fail:
+            raise self.photo_fail
+        self.photos.append((server_id, jpeg))
+
+
+def photo_store():
+    s = Store(":memory:")
+    s.add("ABC123", 0.9, datetime.now(timezone.utc), 30.2672, -97.7431, "TX", photo=b"jpg")
+    return s
+
+
+def test_photos_upload_after_sightings_over_http():
+    s, http = photo_store(), FakeHttp()
+    out = Syncer(s, [http]).sync_once()
+    assert out["photos"] == 1 and http.photos == [("s0", b"jpg")] and s.photo_ids() == []
+
+
+def test_photos_not_sent_over_phone_relay_and_kept_for_later():
+    s = photo_store()
+    class Phone(Fake):
+        def submit(self, sightings):  # the app passes the backend's results through, ids included
+            return [{"index": i, "result": "accepted", "sighting_id": f"s{i}"} for i in range(len(sightings))]
+    out = Syncer(s, [Phone("phone")]).sync_once()      # phone relay: sightings only
+    assert out["sent"] == 1 and "photos" not in out and len(s.photo_ids()) == 1
+
+
+def test_photo_kept_when_network_drops_and_dropped_when_refused():
+    s = photo_store()
+    Syncer(s, [FakeHttp(photo_fail=Unavailable("x"))]).sync_once()
+    assert len(s.photo_ids()) == 1
+    out = Syncer(s, [FakeHttp(photo_fail=RuntimeError("backend 409"))]).sync_once()
+    assert out["photos_dropped"] == 1 and s.photo_ids() == []

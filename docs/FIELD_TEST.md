@@ -45,6 +45,15 @@ Don't touch the device while driving.
 
 ## Read the results
 
+First check that the drive saved anything at all (works without `--field-log` or the journal):
+
+```bash
+cd /opt/alpr-device && sudo -u alpr env ALPR_HOME=/var/lib/alpr-device .venv/bin/python -m device drives
+```
+
+If it says plates were dropped for `no_gps_fix` or that GPS never had a usable fix, fix the GPS first
+(`gps-check`; HARDWARE.md). Then, for the field log:
+
 ```bash
 .venv/bin/python -m device fieldreport /var/lib/alpr-device/drive1.csv
 ```
@@ -58,6 +67,7 @@ Don't touch the device while driving.
 | `confirmed_plates` | reads that passed the 3-frame check and were queued | compare with your count |
 | `confirmed_per_km` | throughput | |
 | `by_speed` | detections and confirmed reads per speed band | |
+| `by_focus` | frames, detections and confirmed reads per focus distance (speed-based focus) | |
 | `gain_p50`, `gain_max` | camera gain; if `gain_max` hit `max_gain` (16), it got too dark | |
 
 **Read rate** for the counted pass = `confirmed_plates` in that pass ÷ cars counted. The log has
@@ -71,6 +81,8 @@ whether the same car was confirmed twice without the log turning into a plate li
 | Plates detected, few valid reads, worse at speed | motion blur | `"shutter_us": 500` (gain will rise) |
 | Few detections beyond the car ahead | too few pixels per plate | narrower `roi`; lens upgrade A or B in HARDWARE.md |
 | Parked cars on the right missed | ROI too narrow or too high | widen `roi`, e.g. `[0.1, 0.3, 0.9, 0.45]` |
+| Parked cars on the right missed only at speed | speed zoom crops them out | `"max_zoom": 1.2`, or move `zoom_anchor` right, e.g. `[0.6, 0.4]` |
+| `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
 | `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
 | Many valid reads, few confirmed | plates in view for < 3 frames | `"min_frames": 2` (slightly more OCR errors get through) |
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
