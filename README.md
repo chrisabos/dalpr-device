@@ -1,169 +1,296 @@
-# Dash-mounted ALPR device (MVP)
+# dalpr-device: a DIY license plate reader that pays the people who run it
 
-Software for a windshield-mounted plate reader that feeds the crowdsourced backend in
-`../alpr-backend`. It reads plates on the device, tags each with time and GPS, keeps a small
-local queue, and uploads to the driver's contributor account when it has a network: home
-WiFi, a phone hotspot, or the phone companion app over Bluetooth.
+**dalpr** (distributed ALPR) is an automatic license plate reader you build yourself from about
+$200 of off-the-shelf parts and a 3D-printed case. It rides on your windshield, reads the plates of
+cars you pass while you drive, tags each one with GPS time and position, and uploads them to the
+dalpr network. When a verified buyer (a repo agent, an insurer's investigator, a police
+department looking for a stolen car) pays to find out where a plate was last seen, **the driver
+whose device saw it gets paid**.
 
-**What leaves the device:** the sighting as text (plate, OCR confidence, UTC time, lat/lon, state)
-and, unless photos are turned off with `--no-photos`, one small photo per plate: a crop of the
-vehicle around the plate, at most 640 px wide, **with every detected face blurred on the device
-before the photo is saved**. Full frames and video are never written to disk or uploaded. Photos
-go over HTTPS only (never Bluetooth), sit in the local queue only until they're uploaded, and only
-the latest photo of each plate is kept. The server checks every photo for faces again.
+Plate readers today are owned by a few companies and agencies, which sell or share what their
+cameras collect. dalpr spreads the cameras out to ordinary drivers, pays them for what they
+contribute, and puts the privacy rules in open-source code that anyone can read and check, rather
+than in a policy document.
+
+This repository is the **device**: its software, the 3D-printable enclosure, and the guide to
+building one at home. The server it uploads to is
+[dalpr-backend](https://github.com/chrisabos/dalpr-backend).
+
+![The enclosure](enclosure/renders/pi4_overview.png)
+
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Privacy and the rules built into the code](#privacy-and-the-rules-built-into-the-code)
+- [Where you can use it](#where-you-can-use-it)
+- [What you need to buy](#what-you-need-to-buy)
+- [Building one at home](#building-one-at-home)
+- [Using it day to day](#using-it-day-to-day)
+- [How you get paid](#how-you-get-paid)
+- [FAQ](#faq)
+- [For developers](#for-developers)
+- [Known gaps](#known-gaps)
+- [License](#license)
+
+## What it does
+
+- **Reads plates on the device.** A Raspberry Pi runs an open plate detector and OCR model on
+  every camera frame. Nothing is streamed: frames are processed in memory and thrown away.
+- **Only keeps plates it is sure of.** A plate has to be read the same way on 3 frames, with an
+  average confidence of 0.80 or more, before it counts.
+- **Stamps each plate with satellite time and position.** A small GPS module supplies both, so a
+  sighting's time can't be faked by changing the Pi's clock. No fix, no record.
+- **Respects state lines.** It knows, offline, which US state it is in, and doesn't read plates at
+  all in states where collection is off (today ME, NH, AR and GA, plus 2 km around them).
+- **Queues and uploads.** Sightings wait in a small SQLite queue and
+  upload over home WiFi or a phone hotspot when the device is in range. Nothing is kept on the
+  device for more than 21 days, uploaded or not.
+- **Optionally sends one small photo per plate**, with every face blurred on the device before the
+  photo even exists, so a buyer can check the read was right.
+- **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
+  with automatic rollback.
+- **Shows you what it's doing** with one LED: two quick flashes for each plate saved, a flicker
+  when it has no GPS, fast flashing while it uploads.
+
+## How it works
 
 ```
-camera ─► plate detector + OCR ─► multi-frame consensus ─► GPS fix + GPS time ─► geofence ─► SQLite queue
-(Picamera2 / webcam / video)   (fast-alpr, ONNX)     (3 agreeing frames,          (fresh fix,      (ME NH AR GA     (dedupe, 21-day
-                                                      mean conf ≥ 0.80)            hdop ≤ 5)        + 2 km border)   purge)
-                                                                                                                      │
-                                    POST /v1/sightings (X-API-Key) ◄── home WiFi / phone hotspot ◄────────────────────┤
-                                    POST /v1/sightings (app's login) ◄── phone app ◄── BLE relay ◄────────────────────┘
+                     ┌──────────────────────── on your windshield (Raspberry Pi) ────────────────────────┐
+ camera frame ─────► │ plate detector + OCR ─► 3-frame consensus ─► GPS fix + satellite time ─► geofence │
+ (Camera Module 3)   │   (fast-alpr, ONNX)       (conf ≥ 0.80)        (fresh, HDOP ≤ 5)          (blocked  │
+                     │                                                                           states)  │
+                     │                         face-blurred vehicle photo ─► SQLite queue (21-day max) ◄─┘
+                     └───────────────────────────────────────────────────────────────┬────────────────────┘
+                                                                                     │ HTTPS, when WiFi
+                                                                                     ▼ or a hotspot is in range
+                     ┌──────────────────────────────── dalpr-backend (server) ───────────────────────────┐
+                     │ checks: state from GPS, rate limits, duplicates, impossible-speed fraud check     │
+                     │ stores the sighting in your contributor account; re-blurs faces in the photo      │
+                     │                                                                                   │
+  verified buyer ──► │ "where was plate ABC123 last seen?" ─► one latest sighting, audited, paid ────────┼──► your earnings
+  police agency  ──► │ "tell us when stolen plate XYZ789 shows up" ─► alert on the next match           │
+                     └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Try it on a laptop (no hardware)
+**On the device.** The camera runs its full 12 MP sensor at a fast 1/1000 s shutter (so passing
+plates don't blur), crops to the band of the image where plates actually appear (the car ahead,
+the next lanes, parked cars), and hands that crop at full resolution to the plate detector. Focus
+follows your speed: at a stop it sweeps between 4, 8 and 15 m; on the move it aims about one
+second ahead. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
+geofence, then written to the local queue with the satellites' UTC time. A Pi 4 manages about
+3-4 frames a second; a Pi 5 about 5.
 
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python tools/make_demo_video.py demo/demo.mp4      # synthetic clip, 3 passing plates
+**Uploading.** Every 30 seconds while it runs, the device tries to reach the server. At home it uses your WiFi; on the road it can use your phone's hotspot. Each
+sighting carries a random ID, so a retry never double-counts. Sightings older than 3 days are no
+longer accepted and expire on the device.
 
-# terminal 1: the backend
-cd ../alpr-backend && ADMIN_API_KEY=dev ../alpr-device/.venv/bin/uvicorn app.main:app
+**On the server.** The [backend](https://github.com/chrisabos/dalpr-backend) works out the state
+from the GPS position itself (it ignores what the device claims), refuses blocked states again,
+drops repeats (same plate within 10 minutes and 200 m), and flags sightings that imply impossible
+travel speeds. A buyer never gets a history of where a car has been: a lookup returns **only the
+plate's single most recent sighting**, and only if it is less than 21 days old. Every lookup needs
+an approved purpose and a case reference, and every view is written to a tamper-evident audit log.
 
-# terminal 2: the device
-export ALPR_HOME=/tmp/alpr-home
-.venv/bin/python -m device register --backend http://localhost:8000 --email driver@example.com
-.venv/bin/python -m device run --source demo/demo.mp4 --sim-gps demo/route.csv
-#   queued 7ABC123 conf=1.00 TX (30.26727,-97.74307)
-#   queued KXT4821 ...   queued BHN2047 ...
-#   sync: {'via': 'http', 'sent': 3, 'results': {'accepted': 3}}
-.venv/bin/python -m device run --source demo/demo.mp4 --sim-gps demo/route_georgia.csv
-#   "skipped": {"frames_in_blocked_state": 60}   <- geofenced, nothing recorded
-.venv/bin/python -m device run --source 0 --sim-gps demo/route.csv   # your webcam
-```
+**Police alerts.** A verified police agency can ask to be told the next time a plate on its
+hotlist (stolen car, Amber Alert, warrant) is seen. Your device doesn't know which plates are
+wanted and the upload response is identical either way.
 
-Phone relay, simulated over TCP (the real app uses BLE, see `docs/PHONE_PROTOCOL.md`):
+## Privacy and the rules built into the code
 
-```bash
-echo '{"backend_url":"http://unreachable:9","ble_relay_port":8765}' > $ALPR_HOME/config.json
-.venv/bin/python -m phone_companion.relay_sim --device 127.0.0.1:8765 \
-    --backend http://localhost:8000 --api-key "$(cat /tmp/alpr-home/api_key)" &
-.venv/bin/python -m device sync      # {"via": "phone", "sent": N, ...}
-```
-
-Other commands: `python -m device status | sync | purge`.
-
-## Automatic updates
-
-Devices install new versions from this repository's GitHub releases on their own, only when the
-car is parked and online, and only releases signed with the offline release key. A version that
-doesn't come up is rolled back. Local settings, the queue and the API key are never touched.
-Setup, shipping a release, and how anyone can audit one: [docs/UPDATES.md](docs/UPDATES.md).
-
-## Tests
-
-```bash
-.venv/bin/python -m pytest -q        # 90 tests, about 3 s
-```
-
-They cover the geofence (each blocked state, the border buffer, outside-US), consensus,
-the queue (dedupe, retention purge, expiry, idempotent retry, no image columns), NMEA
-parsing (including a NEO-6M cold start, and the serial reader reopening after an error), the
-`gps-check` command and its diagnoses, picking the GPIO serial port for a Pi 5 or Pi 4, the pipeline's refusal cases (no fix, stale fix, poor precision, no GPS time, blocked
-state), sync failover and auth handling, the BLE chunk codec, the phone relay end to end,
-and an integration run against the real backend app in-process (upload lands in the
-contributor's account and a verified buyer can then find it). The integration tests
-expect `alpr-backend` next to this folder, or set `ALPR_BACKEND_DIR`.
-
-## Camera tuning for driving
-
-Defaults in `config.py`, all overridable in `$ALPR_HOME/config.json`:
-
-- **Fixed fast shutter, automatic gain.** `shutter_us` = 1000 (1/1000 s) stops motion blur on
-  parked cars at about 30 mph. Auto-exposure is off; a gain loop raises sensor gain (up to `max_gain`) in dim
-  light instead of slowing the shutter. Expect noisier images rather than blurred ones.
-- **Full resolution, detection on a crop.** The camera runs its full 12 MP sensor mode, and the
-  image processor crops it to `roi` (default: the lower-middle 60% x 45% band where the car ahead,
-  the next lanes and parked cars appear) at native resolution. Plates there keep every pixel
-  instead of being shrunk with the whole frame. On synthetic test plates, plates about 130 px wide were
-  read from the crop but missed when the full frame was scaled to 1080p.
-- **Fixed focus** at about 6.7 m (`lens_position` 0.15), since autofocus can't chase passing plates.
-- **No frame-rate cap** (`process_fps` 0): it processes the newest frame as soon as the last one is
-  done. Video files are still sampled at 5 frames/s of video time.
-- `--full-frame` turns the crop off; `--field-log` records read rates for a test drive
-  (see [docs/FIELD_TEST.md](docs/FIELD_TEST.md)); lens and night upgrades are in
-  [docs/HARDWARE.md](docs/HARDWARE.md).
-
-## Product rules, and where they're enforced
+These are enforced in this repository's code and tested, so you don't have to take anyone's word
+for them.
 
 | Rule | Where |
 |---|---|
-| No full frames or video leave the device | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), stored in the queue's `photos` table until uploaded, then deleted; a newer photo of the same plate replaces an unsent older one. The sighting upload payload is a fixed set of text fields (tested). |
-| Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the full-resolution crop, pixelates and blurs every face it finds (tuned to over-blur), keeps the plate sharp, and only then is the JPEG made. Unblurred pixels never reach the queue, the disk or the network. If the detector can't run, no photo is kept; the text sighting still is (fail closed, tested). The backend re-checks every photo it receives. |
-| 21-day local retention | `Store.purge` deletes anything older than 21 days whether or not it was uploaded; it runs hourly. Uploaded rows are deleted sooner, once they're past the 10-minute dedupe window. SQLite `secure_delete` overwrites deleted rows. |
-| No collection in ME, NH, AR, GA | `geofence.py`: offline state lookup from bundled Census-derived outlines. Recognition doesn't even run inside those states, and any read within 2 km of their border is dropped. Points outside any US state are dropped too (fail closed). List is `blocked_states` in config. |
-| Uploads go to the device's contributor account | `register` stores the account's API key in `$ALPR_HOME/api_key` (mode 0600). Over BLE, the phone uploads with its own login to the same account; the key never crosses Bluetooth. A rejected key stops sync and keeps the data. |
-| Don't upload junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the backend's rule (same plate, 10 min, 200 m); each row's UUID is the backend's `client_report_id`, so retries are idempotent; sightings older than the backend's 3-day limit are marked expired instead of retried forever. |
-| Trustworthy time and place | Needs a GPS fix under 3 s old with HDOP ≤ 5. The sighting's time is the satellites' UTC time from that fix (plus the fraction of a second since it arrived), never the system clock, so no RTC battery is needed. No GPS time, no record. The 21-day purge and the 3-day upload limit also run on GPS-corrected time, so a wrong system clock can't keep data longer. On the Pi, gpsd + chrony also set the system clock from GPS. |
+| No video and no full frames ever leave the device or touch the SD card | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
+| Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo. |
+| 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
+| No collection in ME, NH, AR, GA | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
+| Trustworthy time and place | Needs a GPS fix under 3 s old with HDOP ≤ 5. The sighting's time is the satellites' UTC time, never the system clock. No GPS time, no record. |
+| No junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
+| Your account key stays on the device | `register` stores the API key in `$ALPR_HOME/api_key` (mode 0600). It never crosses Bluetooth. |
+| Only signed code runs | Updates must be signed with the project's offline release key; anyone can rebuild a release and check it matches ([docs/UPDATES.md](docs/UPDATES.md)). |
 
-## Layout
+## Where you can use it
 
+Plate-reader laws differ by state. The device ships with collection **off** in Maine, New
+Hampshire, Arkansas and Georgia, and within 2 km of their borders; drive there and it simply stops
+reading (the LED goes quiet). The server enforces the same list. The list is a starting point
+set out of caution, **not legal advice**, and may change as counsel reviews each state.
+
+Also check your state's rules on windshield mounts. Most allow a small device behind the
+rear-view mirror, outside the driver's view; some don't allow anything on the windshield, in which
+case use the printed sun-visor clip.
+
+## What you need to buy
+
+The reference build is a **Raspberry Pi 4** with the **Camera Module 3**, a **NEO-6M GPS module**,
+and a 3D-printed case, powered from the car's 12 V socket. That's the build this project is
+tested on.
+
+<!-- parts:begin -->
+
+| # | Part | Buy | ~Price |
+|---|---|---|---|
+| P1 | Raspberry Pi 4 Model B (4 GB) | [Amazon](https://www.amazon.com/dp/B07TC2BK1X) | $55 |
+| P2 | Raspberry Pi 4 heatsink + 30 mm fan kit | [Search Amazon](https://www.amazon.com/s?k=raspberry+pi+4+heatsink+fan+kit) | $10 |
+| P3 | Raspberry Pi Camera Module 3 (standard lens) | [Amazon](https://www.amazon.com/dp/B0BRY6MVXL) | $27 |
+| P4 | GY-NEO6MV2 / GY-GPS6MV2 GPS module (u-blox NEO-6M) with ceramic antenna | [Search Amazon](https://www.amazon.com/s?k=GY-NEO6MV2+GPS+module) | $10 |
+| P5 | SanDisk High Endurance 64 GB microSD | [Amazon](https://www.amazon.com/dp/B07P3D6Y5B) | $13 |
+| P6 | USB-C car charger (12 V socket) with a 5 V / 3 A USB-C port | [Search Amazon](https://www.amazon.com/s?k=usb+c+car+charger+5v+3a) | $12 |
+| P7 | USB-C to USB-C cable 1 m (3 A rated) | [Search Amazon](https://www.amazon.com/s?k=usb+c+to+usb+c+cable+3a+3ft) | $8 |
+| P8 | Windshield suction mount with 1/4-20 thread | [Amazon](https://www.amazon.com/dp/B0DWFJLDW4) | $10 |
+| P9 | M2 / M2.5 / M3 countersunk + cap screw and nut assortment | [Amazon](https://www.amazon.com/dp/B0GR93P56C) | $15 |
+| P10 | M2 self-tapping screw assortment | [Amazon](https://www.amazon.com/dp/B07VQZXGH2) | $8 |
+| P11 | 1/4-20 stainless hex nuts | [Amazon](https://www.amazon.com/dp/B07D7Y65WK) | $7 |
+| P12 | Female-to-female jumper wires 20 cm | [Search Amazon](https://www.amazon.com/s?k=dupont+jumper+wires+female+to+female+20cm) | $6 |
+| P13 | 5 mm LED + 330 ohm resistor assortment | [Search Amazon](https://www.amazon.com/s?k=5mm+led+assortment+with+resistors) | $8 |
+| P14 | ASA filament 1 kg (white or light grey) | [Search Amazon](https://www.amazon.com/s?k=ASA+filament+1.75mm+white) | $25 |
+| P15 | Matte black PETG or ASA filament | [Search Amazon](https://www.amazon.com/s?k=matte+black+PETG+filament+1.75mm) | $22 |
+
+**About $236** for the core build. Pi 5 parts, tools, optional extras and camera upgrades: [docs/PARTS.md](docs/PARTS.md).
+
+_As an Amazon Associate the project earns from qualifying purchases. The links cost you nothing extra, and any listing that does the same job works just as well._
+
+<!-- parts:end -->
+
+You also need a 3D printer (or access to one), a soldering iron for four wires, and a microSD
+card reader. Everything, including the Pi 5 option, tools, optional extras and camera upgrades
+for longer range or night reads: **[docs/PARTS.md](docs/PARTS.md)**. Why each part was chosen:
+[docs/HARDWARE.md](docs/HARDWARE.md).
+
+## Building one at home
+
+The full step-by-step guide, with photos of the printed parts and every command, is
+**[docs/BUILD.md](docs/BUILD.md)**. It takes an afternoon plus print time, and needs no
+programming. In short:
+
+1. **Print the case** from [`enclosure/stl/pi4/`](enclosure/stl/pi4) (or `mvp/` for a Pi 5) in ASA
+   or PETG, not PLA: a parked car's dash gets hotter than PLA can take. About 5-6 hours.
+2. **Flash the microSD** with Raspberry Pi OS Lite (64-bit) using Raspberry Pi Imager, with your WiFi
+   and SSH turned on.
+3. **Solder four wires to the GPS module**, and wire the status LED through its resistor.
+4. **Assemble**: camera to the front wall, Pi to the floor, GPS and antenna under the lid, wires
+   onto the GPIO pins, lid on, hood on.
+5. **Install the software** on the bench at home: a dozen commands that set up the GPS as the clock,
+   install this repository, and start the service.
+6. **Get a first GPS fix** outdoors (5-15 minutes the very first time, under a minute after that).
+7. **Register** the device to your contributor account.
+8. **Mount it** behind the rear-view mirror, plug it into the 12 V socket, and drive.
+9. **Check your first drive** with `dalpr drives`, and turn on signed automatic updates.
+
+![Inside the box](enclosure/renders/pi4_inside.png)
+
+## Using it day to day
+
+Once it's set up you don't touch it. It starts when the car starts and stops when the car stops.
+
+| LED | Meaning |
+|---|---|
+| one 1 s flash | started |
+| two quick flashes | a plate was read **and saved** |
+| one long flash | a plate was read but **not saved** (`dalpr drives` says why) |
+| three flickers every 15 s | no GPS fix, so it isn't reading |
+| fast steady flashing | **uploading**. When it stops, it's safe to switch the car off |
+
+Useful commands, run on the Pi over SSH (`dalpr` is the shortcut that
+[the build guide](docs/BUILD.md#7-install-the-software) sets up):
+
+```bash
+dalpr drives          # what each drive read, saved and dropped, and why
+dalpr status          # registration, queue, last run
+dalpr gps-check       # satellites, fix, and what's wrong if there's none
+dalpr led-test        # check the LED wiring
+journalctl -u alpr-device -f      # live log
 ```
-device/
-  agent.py          pipeline + background sync/purge loop
-  capture.py        Picamera2 (fixed shutter, gain loop, ROI crop), webcam, or video file
-  recognizer.py     fast-alpr wrapper, plate normalisation (same rule as backend)
-  consensus.py      multi-frame voting
-  gps.py            gpsd + NMEA serial readers (GPIO UART or USB), simulated route, static, gps-check verdicts
-  geofence.py       offline US state lookup + blocked states
-  store.py          SQLite queue, dedupe, retention, latest photo per plate
-  photo.py          vehicle crop around the plate, face blur, small JPEG without EXIF
-  faces.py          on-device face detection (YuNet, data/) and irreversible blurring
-  led.py            status LED on GPIO17 (pin 11): blinks on each confirmed plate
-  fieldlog.py       per-frame read-rate log and report for test drives (no plate text)
-  sync.py           HTTP transport, phone relay transport, failover
-  relay_protocol.py BLE message chunking
-  ble_peripheral.py BLE GATT server (untested scaffold, needs a Pi)
-  updater.py        signed updates from GitHub releases: idle check, install, health check, rollback
-  release.py        reproducible release tar, manifest, SSH signature checks
-  activity.py       heartbeat file for the updater (version, times, speed; no plates or position)
-  __main__.py       CLI
-phone_companion/relay_sim.py   phone side of the relay (stand-in for the app)
-deploy/alpr-device.service     systemd unit
-deploy/alpr-update.*           update service + timer; install-updater.sh sets a Pi up for updates
-deploy/allowed_signers         the release public key devices trust
-tools/make_release.py          build + sign a release (or rebuild one to audit it)
-docs/HARDWARE.md               why this hardware, Amazon shopping list, assembly, Pi setup
-docs/PHONE_PROTOCOL.md         tethering and BLE relay protocol for the app developer
-docs/FIELD_TEST.md             first test drive: how to run it and read the results
-docs/UPDATES.md                automatic updates, release signing, auditing
-```
+
+To upload on the road, add your phone's hotspot as a second WiFi network:
+`sudo nmcli dev wifi connect "<hotspot name>" password "<password>"`. Otherwise everything uploads
+when you get home.
+
+## How you get paid
+
+You register the device to a **contributor account** on the network. Each sighting it uploads is
+stored under that account. When a verified buyer pays to look up a plate and your sighting is the
+one delivered, the sale price, minus the platform's fee, is credited to you. Earnings are held for a
+short fraud and chargeback window, then you can cash out once you pass the minimum payout. Prices,
+fees and payout thresholds are set by the network operator and shown in your account; the
+[backend README](https://github.com/chrisabos/dalpr-backend#how-money-flows) explains the
+mechanics.
+
+What earns: plates that someone later wants to find. Busy streets, parking lots and apartment
+complexes see the most plates; the same car seen again by you within 10 minutes and 200 m doesn't
+count twice. Uploads with impossible jumps in position are held for review, so spoofing doesn't pay.
+
+You never see who bought a sighting or why, and buyers never see who you are.
+
+## FAQ
+
+**Does it record video, like a dash cam?** No. Frames are processed in memory and dropped. The only
+image ever kept is one small, face-blurred crop of the vehicle around each plate, and you can turn
+that off.
+
+**Does it need the internet while I drive?** No. It reads offline and uploads later over WiFi.
+A phone hotspot just gets data in sooner (sightings must reach the server within 3 days).
+
+**How many plates will it read?** It depends on your route, your speed and light. Parked cars at
+10-30 mph and the car ahead in traffic read best. The stock camera reads plates out to about 8-15 m;
+the [camera upgrades](docs/HARDWARE.md#optional-camera-upgrades-range-and-night) reach 12-24 m.
+At night it relies on headlights unless you add the infrared upgrade.
+
+**Can I use a Raspberry Pi 5?** Yes, and it's faster. It needs 5 V at 5 A, so it's hardwired to a
+fuse with a buck converter instead of the 12 V socket. See [docs/PARTS.md](docs/PARTS.md#building-on-a-raspberry-pi-5-instead).
+
+**Can I use a USB GPS instead of soldering?** Yes: a VK-162 USB puck works with no wiring. Print
+the enclosure with `gps="'usb'"` (see [enclosure/README.md](enclosure/README.md)).
+
+**I don't have a 3D printer.** Any online print service can print the STL files in
+[`enclosure/stl/`](enclosure/stl). Ask for ASA or PETG, in white or light grey.
+
+**Will it drain my car battery?** No. It runs from a socket that switches off with the ignition.
+(Keeping it alive for a few minutes after you park, to finish uploading, is covered in
+[docs/UPS_OPTIONS.md](docs/UPS_OPTIONS.md).)
+
+**What happens if someone steals the SD card?** They get at most 21 days of not-yet-purged sightings (usually far
+less, since uploaded ones are deleted) and your device's API key, which the network operator can
+disable. Per-device keys you can revoke yourself are on the to-do list.
+
+**Can I check the code that's running on my device?** Yes. Every release can be rebuilt from this
+repository and compared byte for byte; see [docs/UPDATES.md](docs/UPDATES.md#auditing-a-release).
+
+## For developers
+
+Run everything on a laptop with no hardware (a synthetic video and a simulated GPS route), run the
+90 tests, and find your way around the code: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+
+| Doc | What's in it |
+|---|---|
+| [docs/BUILD.md](docs/BUILD.md) | Step-by-step home build |
+| [docs/PARTS.md](docs/PARTS.md) | Parts list (generated from [docs/parts.csv](docs/parts.csv) by `tools/make_parts.py`) |
+| [docs/HARDWARE.md](docs/HARDWARE.md) | Why this hardware, camera upgrades, GPS and LED wiring, Pi setup |
+| [enclosure/README.md](enclosure/README.md) | Printing and assembling the case; parametric CadQuery source |
+| [docs/FIELD_TEST.md](docs/FIELD_TEST.md) | Measuring read rates on a test drive and tuning the camera |
+| [docs/UPDATES.md](docs/UPDATES.md) | Signed automatic updates, releasing, auditing a release |
+| [docs/UPS_OPTIONS.md](docs/UPS_OPTIONS.md) | Backup power so uploads finish after you park |
+| [docs/PHONE_PROTOCOL.md](docs/PHONE_PROTOCOL.md) | Phone hotspot and Bluetooth relay protocol for the companion app |
+
+Contributions are welcome: open an issue or a pull request. Changes to the privacy rules above
+need tests that prove the new behaviour.
 
 ## Known gaps
 
-1. **Not yet run on a real Pi, camera or GPS.** Laptop paths are tested; the Picamera2 and
-   gpsd code follows their documented APIs but hasn't touched hardware. The camera settings
-   (1/1000 s, gain loop, ROI, focus) are reasoned defaults; the field test is how to tune them.
-   The ROI benefit was checked only on synthetic plates. The GY-GPS6MV2 path (GPIO UART,
-   `gps-check`) is tested against recorded-style NEO-6M sentences, not a real module yet.
-2. **Accuracy on real roads is unmeasured.** The demo clip is synthetic. fast-alpr's global OCR
-   model reads US plates, but it won't tell you the state, so `plate_region` is not sent.
-   Night reads depend on headlights; an IR illuminator plus the NoIR camera is the upgrade.
-3. **BLE peripheral is a scaffold.** The protocol, chunking and relay logic are tested over
-   TCP; the `bless` GATT layer and pairing security need hardware and the companion app.
-4. **Face blurring misses some faces.** YuNet finds frontal and partly turned faces down to about
-   10 px; faces seen from the side or behind, heavily shadowed or tiny may not be found. It is set
-   to over-blur, the crop keeps little beyond the vehicle, and the server checks again, but test
-   it on real footage before selling photos.
-5. **The backend should enforce the same geofence.** Its rules file doesn't block ME, NH, AR
-   or GA yet, and it trusts the `jurisdiction` the device sends. Add those states to
-   `jurisdiction_rules` with `allow_collection: false`, and reverse-geocode server-side
-   (already on the backend's to-do list).
-6. **Device identity is just an API key on the SD card.** Anyone who pulls the card can
-   upload as that contributor. Next: per-device keys the contributor can revoke, ideally
-   kept in a secure element.
-7. **Geofence outlines are simplified**, which is why there's a 2 km border buffer. Counsel
-   should confirm the blocked-state list and whether a buffer is enough.
+1. **Accuracy on real roads is still being measured.** The first devices are on the road now. The
+   camera defaults are reasoned starting points; the [field test](docs/FIELD_TEST.md) is how to tune them.
+2. **The plate OCR doesn't read the issuing state**, so sightings carry the plate text only.
+3. **Night reads depend on headlights** unless you add the infrared camera and illuminator.
+4. **The Bluetooth phone relay is a scaffold.** The protocol is tested over TCP; the real GATT layer
+   needs the companion app, which isn't built yet. Use a phone hotspot for now.
+5. **Face blurring can miss some faces** (side views, heavy shadow, very small). It over-blurs, the
+   crop keeps little beyond the vehicle, and the server checks again.
+6. **Device identity is an API key on the SD card.** Per-device revocable keys are next.
+7. **The geofence outlines are simplified**, hence the 2 km border buffer. Counsel should confirm
+   the blocked-state list.
+8. **The plate detector's weights** (downloaded by fast-alpr at run time) have an unclear license;
+   see below.
 
 ## License
 
@@ -177,3 +304,6 @@ warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](L
 Third-party components keep their own licenses. The face detector `device/data/face_detection_yunet_2023mar.onnx`
 is YuNet from the OpenCV Model Zoo, MIT license (see `device/data/YUNET_LICENSE.txt`). The plate detector weights that fast-alpr downloads at run
 time are not part of this repository; their license is unclear (see the open-image-models project).
+
+Amazon links in this repository may be affiliate links: as an Amazon Associate the project earns
+from qualifying purchases, at no extra cost to you.

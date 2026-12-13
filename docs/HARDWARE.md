@@ -15,62 +15,34 @@ Nothing in this build records video. Frames are processed in memory and dropped;
 is one small crop of the vehicle around each confirmed plate (see `device/photo.py`), with faces blurred
 on the device (`device/faces.py`), deleted once uploaded.
 
-## Shopping list (Amazon)
+## Shopping list
 
-Prices are approximate. Amazon blocks automated price checks, so these are typical prices
-for each item, not quotes. Check the listing before buying.
+The full parts list, with links, is in **[PARTS.md](PARTS.md)** (generated from
+[parts.csv](parts.csv)); the step-by-step build is **[BUILD.md](BUILD.md)**. The reference build
+there is a Raspberry Pi 4 powered from the car's 12 V socket. The notes below explain the
+differences between the Pi 4 and the Pi 5.
 
-### Core build, about $205
+### Raspberry Pi 4 or Raspberry Pi 5
 
-| # | Part | Amazon link | ~Price | Why this one |
-|---|---|---|---|---|
-| 1 | Raspberry Pi 5, 4 GB (board only) | [B0CPM3SM72](https://www.amazon.com/Raspberry-4GB-Single-Board-Computer/dp/B0CPM3SM72) | $70 | The computer. See above. |
-| 2 | Official Raspberry Pi 5 Active Cooler | [B0CNW52ZMC](https://www.amazon.com/Official-Active-Cooler-Raspberry-Temperature-Controlled/dp/B0CNW52ZMC) | $10 | A parked car's dash gets past 60 °C; without a fan the Pi throttles. |
-| 3 | Raspberry Pi Camera Module 3 (standard) | [B0BRY6MVXL](https://www.amazon.com/Raspberry-Pi-Camera-Module/dp/B0BRY6MVXL) | $27 | Plate camera. Get the standard, not Wide or NoIR. |
-| 4 | Pi 5 camera cable, 22-pin to 15-pin, 300 mm | [B0CX1SFD44](https://www.amazon.com/waveshare-CSI-Cable-Pi5-Camera/dp/B0CX1SFD44) | $6 | The camera ships with a Pi 4-style cable that doesn't fit the Pi 5's smaller connector. |
-| 5 | GY-GPS6MV2 / GY-NEO6MV2 GPS module (u-blox NEO-6M) with ceramic antenna | search "GY-NEO6MV2" | $8-12 | GPS fix and satellite time for every sighting. Wired to GPIO; see [GPS module](#gps-module-gy-gps6mv2). (Alternative: VK-162 USB puck, [B01EROIUEW](https://www.amazon.com/VK-162-G-Mouse-External-Navigation-Raspberry/dp/B01EROIUEW), $15, no wiring.) |
-| 6 | SanDisk High Endurance 64 GB microSD | [B07P3D6Y5B](https://www.amazon.com/SanDisk-Endurance-microSDXC-Adapter-Monitoring/dp/B07P3D6Y5B) | $13 | OS + queue. Rated for dash-cam write loads. |
-| 7 | 12/24 V → 5 V 5 A USB-C buck converter (2-pack) | [B0FVG5VW36](https://www.amazon.com/Step-Down-Converter-Adapter-Raspberry-Cellphone/dp/B0FVG5VW36) | $15 | Clean 5 V at the 5 A a Pi 5 wants. Spare for a second unit. |
-| 8 | Add-a-circuit fuse tap kit (all blade sizes) | [B0H218L5BY](https://us.amazon.com/TMH-Circuit-Standard-Profile-Motorcycles/dp/B0H218L5BY) | $10 | Taps an ignition-switched fuse without cutting wires. Kit has every blade size, since cars differ. |
-| 9 | Windshield suction mount, 1/4"-20 thread | [B0DWFJLDW4](https://www.amazon.com/ThtRht-Suction-Windshield-Camcorder-Recorder/dp/B0DWFJLDW4) | $10 | Holds the enclosure, which has a 1/4"-20 nut, behind the mirror. |
-| 10 | M2/M2.5/M3 countersunk + cap screw and nut assortment | [B0GR93P56C](https://www.amazon.com/Metric-Assortment-Stainless-Washers-Countersunk/dp/B0GR93P56C) | $15 | Enclosure needs 4x M2.5x6, 6x M2.5x8 (hood + GPS brackets) and 4x M3x8 countersunk. |
-| 11 | M2 self-tapping screw assortment | [B07VQZXGH2](https://www.amazon.com/Tapping-400Pcs-Screws-Assortment-Plastic/dp/B07VQZXGH2) | $8 | Enclosure needs 4x M2x5 self-tapping (camera board). |
-| 12 | 1/4"-20 stainless hex nuts (20-pack) | [B07D7Y65WK](https://www.amazon.com/4-20-Stainless-Steel-Bright-Finish/dp/B07D7Y65WK) | $7 | Captive in the enclosure lid; the suction mount screws into it. |
-| 13 | Female-to-female jumper wires (any 20 cm pack) | search "dupont jumper wires female" | $6 | GPS module to the Pi's GPIO pins. You need 4. A soldering iron is needed to attach them to the module. |
-| | **Core total** | | **≈ $206** | |
-
-### Using a Raspberry Pi 4 you already own
-
-A Raspberry Pi 4 Model B (2 GB or more) works in place of the Pi 5. Skip items 1, 2 and 4 above
-(Pi 5, Active Cooler and the Pi 5 camera cable), which takes about $86 off the core total:
+A Raspberry Pi 4 Model B (2 GB or more) is the reference build. Compared with a Pi 5 (parts P20-P24):
 
 - **Camera cable:** none to buy. The Pi 4 has the full-size 15-pin camera connector, so the cable
   that comes with the Camera Module 3 plugs straight in.
 - **Cooling:** any heatsink + fan already fitted to the Pi 4 is fine. Measure its height above
   the board and set `cooler_h` when you build the enclosure (see the enclosure README).
 - **Speed:** the Pi 4's CPU is roughly 2-3x slower than the Pi 5's, so expect about
-  **2-4 fps** through the plate models instead of 5. This is an estimate until measured on the
-  board. It's enough for parked and slow traffic and for oncoming cars at moderate speed, but
+  **3-4 fps** through the plate models instead of 5 (about 3.5 fps measured on the bench). It's enough for parked and slow traffic and for oncoming cars at moderate speed, but
   fast cross traffic will be missed more often. Leave `process_fps` at 0 (as fast as the CPU
   allows).
-- **Power:** the Pi 4 needs 5 V 3 A, so the 5 A buck converter has plenty of headroom.
+- **Power:** the Pi 4 needs 5 V 3 A, which a good USB-C car charger in the 12 V socket supplies (P6, P7).
+  The 5 A buck converter also works if you'd rather hardwire it. A weaker supply makes the Pi freeze under load.
 - **Enclosure:** print the `pi4` variant. It moves the USB GPS opening to the Pi 4's middle USB
   stack and adds a relief for the audio jack. The GPS module goes inside the same way, and the box doesn't get taller for it.
 - **GPS module:** wired the same way. If your fan is plugged into pins 4 and 6, power the GPS
   from pin 2 (5 V) and pin 14 (GND) instead. Its serial port is `/dev/serial0` on a Pi 4.
 
 Plus the 3D-printed enclosure: STLs, print settings and assembly steps are in
-[`../../alpr-enclosure/README.md`](../../alpr-enclosure/README.md). And a few zip ties for the cable lugs.
-
-### Optional
-
-| Part | Amazon link | ~Price | When you'd want it |
-|---|---|---|---|
-| Official 27 W USB-C power supply | [B0D2XQWFRK](https://www.amazon.com/Official-Type-C-Supply-Raspberry-Length/dp/B0D2XQWFRK) | $12 | Bench setup at home before it goes in the car. |
-| Official Raspberry Pi RTC battery | [B0CND716CR](https://www.amazon.com/Raspberry-Pi-EB82184-RTC-Battery/dp/B0CND716CR) | $6 | Not needed: GPS supplies the time. Only useful if you want the Pi's clock right in the first minute after a cold start, before the GPS locks (nothing is recorded then anyway). |
-| Raspberry Pi AI HAT+ (13 TOPS, Hailo-8L) | [B0DM956761](https://www.amazon.com/AI-HAT-Intelligence-Accelerator-8L-13TOP/dp/B0DM956761) | $70-110 | Higher frame rate or two cameras. Needs Hailo model compilation (not done yet). |
-
-You also need a microSD card reader on your computer to flash the card, if you don't have one.
+[`../enclosure/README.md`](../enclosure/README.md).
 
 ### Optional camera upgrades: range and night
 
@@ -83,10 +55,10 @@ limiting you. Each one changes a few config values, shown below; put them in
 **A. Longer range, same-size board (easiest).** An IMX477 sensor on a Camera Module 3-sized board,
 with an M12 lens mount, plus a lens kit so you can try several focal lengths.
 
-| Part | Amazon link | ~Price |
+| Part | Parts list | ~Price |
 |---|---|---|
-| Arducam HQ Camera, 12 MP IMX477, M12 mount, 25 x 24 mm board | [B0B1MN721K](https://www.amazon.com/Arducam-Raspberry-Camera-Distortion-Compatible/dp/B0B1MN721K) | $60 |
-| Arducam M12 lens kit for 1/2.3" sensors (wide to telephoto) | [B088D85GGX](https://www.amazon.com/Arducam-Raspberry-Telephoto-CS-Mount-Cleaning/dp/B088D85GGX) | $50 |
+| Arducam HQ Camera, 12 MP IMX477, M12 mount, 25 x 24 mm board | [U1](PARTS.md#camera-upgrades-range-and-night) | $60 |
+| Arducam M12 lens kit for 1/2.3" sensors (wide to telephoto) | [U2](PARTS.md#camera-upgrades-range-and-night) | $50 |
 
 Approximate plate range at 130 px (full resolution, IMX477 is 4056 px wide):
 
@@ -98,8 +70,8 @@ Approximate plate range at 130 px (full resolution, IMX477 is 4056 px wide):
 
 Pick a lens with an aperture of f/2.8 or brighter (lower number); slow lenses (f/8) can't
 work with a 1/1000 s shutter. Focus is manual: set it once at ~10 m and lock the ring.
-Enclosure: use the case variant in `alpr-enclosure/stl/m12` (deeper lens boss), see the
-"Camera upgrades" section of [`../../alpr-enclosure/README.md`](../../alpr-enclosure/README.md).
+Enclosure: use the case variant in `enclosure/stl/m12` (`pi4_m12` for a Pi 4) (deeper lens boss), see the
+"Camera upgrades" section of [`../enclosure/README.md`](../enclosure/README.md).
 
 ```json
 {"capture_size": [4056, 3040], "lens_position": null, "roi": [0.1, 0.25, 0.8, 0.55]}
@@ -107,16 +79,16 @@ Enclosure: use the case variant in `alpr-enclosure/stl/m12` (deeper lens boss), 
 
 **B. Longest range (bigger).** The official Pi HQ Camera with a 16 mm C-mount lens.
 
-| Part | Amazon link | ~Price |
+| Part | Parts list | ~Price |
 |---|---|---|
-| Raspberry Pi HQ Camera (IMX477, C/CS mount) | [B0BHF4D1QY](https://us.amazon.com/Raspberry-Pi-Camera-Compatible-CS-Mount/dp/B0BHF4D1QY) | $50 |
-| Arducam 16 mm C-mount lens, manual focus and aperture | [B088GV5V8X](https://us.amazon.com/Arducam-C-Mount-Raspberry-Adjustable-Aperture/dp/B088GV5V8X) | $40 |
+| Raspberry Pi HQ Camera (IMX477, C/CS mount) | [U3](PARTS.md#camera-upgrades-range-and-night) | $50 |
+| Arducam 16 mm C-mount lens, manual focus and aperture | [U4](PARTS.md#camera-upgrades-range-and-night) | $40 |
 
 About 22° horizontal, so a plate gets 130 px out to roughly **24 m**: three times the stock
 range, but it sees essentially only your own lane, so it's good for the car ahead and bad for parked cars.
-Enclosure: use the case variant in `alpr-enclosure/stl/hq`. Remove the camera's tripod adapter and
+Enclosure: use the case variant in `enclosure/stl/hq` (`pi4_hq` for a Pi 4). Remove the camera's tripod adapter and
 fix the board with 4x M2.5 x 6 mm screws (in the screw assortment above); see the
-"Camera upgrades" section of [`../../alpr-enclosure/README.md`](../../alpr-enclosure/README.md).
+"Camera upgrades" section of [`../enclosure/README.md`](../enclosure/README.md).
 
 ```json
 {"capture_size": [4056, 3040], "lens_position": null, "roi": [0.0, 0.15, 1.0, 0.7]}
@@ -125,10 +97,10 @@ fix the board with 4x M2.5 x 6 mm screws (in the screw assortment above); see th
 **C. Night reads.** Plates are retroreflective, so an infrared light next to the camera makes
 them glow for an IR-sensitive camera.
 
-| Part | Amazon link | ~Price |
+| Part | Parts list | ~Price |
 |---|---|---|
-| Raspberry Pi Camera Module 3 NoIR (standard lens) | [B0BRY3L9H7](https://www.amazon.com/Raspberry-Pi-Camera-Module-NoIR/dp/B0BRY3L9H7) | $27 |
-| 850 nm IR illuminator, 12 V | [B01G6EDOO2](https://www.amazon.com/Univivi-Illuminator-Waterproof-Infrared-Security/dp/B01G6EDOO2) | $25 |
+| Raspberry Pi Camera Module 3 NoIR (standard lens) | [U5](PARTS.md#camera-upgrades-range-and-night) | $27 |
+| 850 nm IR illuminator, 12 V | [U6](PARTS.md#camera-upgrades-range-and-night) | $25 |
 
 - The NoIR is the same board as the stock camera, so it uses the base enclosure files. It has no IR
   filter, so daytime colours look washed out; plates still read, but expect somewhat lower daytime
@@ -144,7 +116,7 @@ them glow for an IR-sensitive camera.
 
 ## Assembly
 
-Print and assemble the case following [`../../alpr-enclosure/README.md`](../../alpr-enclosure/README.md). In short:
+Print and assemble the case following [`../enclosure/README.md`](../enclosure/README.md). In short:
 
 1. Stick the Active Cooler on the Pi and plug its fan into the FAN header. (Pi 4: use your
    existing heatsink and fan.)
@@ -183,14 +155,21 @@ chronyc sources        # after the GPS locks, "GPS" shows up as a time source
 cgps                   # live view: satellites, fix, time (q to quit)
 # The buck converter can't announce 5 A over USB-PD, so tell the Pi it's a 5 A supply:
 sudo rpi-eeprom-config --edit   # add: PSU_MAX_CURRENT=5000
+# Versioned install: /opt/alpr-device/releases/<version>, with "current" pointing at the one in use
+# (the service runs from current; the updater switches it).
+git clone https://github.com/chrisabos/dalpr-device.git
+VER=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' dalpr-device/device/__init__.py)
 sudo useradd -r -m -d /var/lib/alpr-device -G video,dialout,gpio alpr
-sudo mkdir -p /opt/alpr-device && sudo cp -r alpr-device/* /opt/alpr-device/
-cd /opt/alpr-device && sudo python3 -m venv --system-site-packages .venv \
-  && sudo .venv/bin/pip install -r requirements.txt
-sudo -u alpr env ALPR_HOME=/var/lib/alpr-device .venv/bin/python -m device register \
-  --backend https://api.your-domain.example --email you@example.com
+sudo mkdir -p /opt/alpr-device/releases
+sudo cp -r dalpr-device /opt/alpr-device/releases/$VER && sudo rm -rf /opt/alpr-device/releases/$VER/.git
+sudo ln -sfn releases/$VER /opt/alpr-device/current
+sudo python3 -m venv --system-site-packages /opt/alpr-device/.venv
+sudo /opt/alpr-device/.venv/bin/pip install -r /opt/alpr-device/current/requirements.txt
+cd /opt/alpr-device/current
+sudo -u alpr env ALPR_HOME=/var/lib/alpr-device /opt/alpr-device/.venv/bin/python -m device register \
+  --backend https://<network server address> --email you@example.com
 # GPS check: prints satellites and fix every 5 s, then what's wrong if there's no fix.
-sudo -u alpr .venv/bin/python -m device gps-check        # through gpsd, as the service uses it
+sudo -u alpr /opt/alpr-device/.venv/bin/python -m device gps-check   # through gpsd, as the service uses it
 sudo cp deploy/alpr-device.service /etc/systemd/system/ && sudo systemctl enable --now alpr-device
 journalctl -u alpr-device -f
 ```
@@ -218,7 +197,7 @@ An LED on GPIO17 shows what the device is doing:
 Uploads go over WiFi (home, or a phone hotspot) whenever the backend answers, every 30 s and once more
 when `run` stops. A plate read during an upload shows its own pattern, then the fast flashing picks up
 again. If the car has no WiFi in reach, nothing flashes and the data waits for the next time it has.
-`sudo -u alpr .venv/bin/python -m device led-test --upload` shows the pattern.
+`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test --upload` shows the pattern.
 
 Plates are only read when a confirmed plate could be saved: a fresh GPS fix with good precision,
 outside every blocked state and its 2 km border buffer. Without a fix the device can't tell
@@ -231,7 +210,7 @@ whether it is in a blocked state, so it doesn't read at all.
 
 Pins 9 and 11 sit side by side on the inner row, clear of the GPS on 4, 6, 8 and 10. Any
 220-470 Ω resistor works; without one the LED can burn out the pin. Check it with
-`sudo -u alpr .venv/bin/python -m device led-test`. Another pin: set `led_pin` (a BCM number) in
+`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test`. Another pin: set `led_pin` (a BCM number) in
 the config or `ALPR_LED_PIN`; `-1` turns the LED off. The `alpr` user needs the `gpio` group
 (`sudo usermod -aG gpio alpr`); the service unit already adds it.
 
