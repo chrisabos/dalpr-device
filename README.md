@@ -40,7 +40,7 @@ building one at home. The server it uploads to is
 - **Stamps each plate with satellite time and position.** A small GPS module supplies both, so a
   sighting's time can't be faked by changing the Pi's clock. No fix, no record.
 - **Respects state lines.** It knows, offline, which US state it is in, and doesn't read plates at
-  all in states where collection is off (today ME, NH, AR and GA, plus 2 km around them).
+  all in states where collection is off (today ME, NH and AR, plus 2 km around them).
 - **Queues and uploads.** Sightings wait in a small SQLite queue and
   upload over home WiFi or a phone hotspot when the device is in range. Nothing is kept on the
   device for more than 21 days, uploaded or not.
@@ -104,7 +104,7 @@ for them.
 | No video and no full frames ever leave the device or touch the SD card | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
 | Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
-| No collection in ME, NH, AR, GA | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
+| No collection in ME, NH, AR | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
 | Trustworthy time and place | Needs a GPS fix under 3 s old with HDOP ≤ 5. The sighting's time is the satellites' UTC time, never the system clock. No GPS time, no record. |
 | No junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
 | Your camera key stays on the device | Pairing stores the camera's own key in `$ALPR_HOME/api_key` (mode 0600). The phone that pairs it never sees it, and it never crosses Bluetooth. |
@@ -113,7 +113,7 @@ for them.
 ## Where you can use it
 
 Plate-reader laws differ by state. The device ships with collection **off** in Maine, New
-Hampshire, Arkansas and Georgia, and within 2 km of their borders; drive there and it simply stops
+Hampshire and Arkansas, and within 2 km of their borders; drive there and it simply stops
 reading (the LED goes quiet). The server enforces the same list. The list is a starting point
 set out of caution, **not legal advice**, and may change as counsel reviews each state.
 
@@ -193,7 +193,7 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 | one long flash | a plate was read but **not saved** (`dalpr drives` says why) |
 | three flickers every 15 s | no GPS fix, so it isn't reading |
 | fast steady flashing | **uploading**. When it stops, it's safe to switch the car off |
-| nothing at all | in or near a blocked state (ME, NH, AR, GA): not reading, on purpose |
+| nothing at all | in or near a blocked state (ME, NH, AR): not reading, on purpose |
 
 If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the image sets up):
 

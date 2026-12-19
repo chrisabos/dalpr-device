@@ -8,7 +8,7 @@ from device.gps import Fix, GpsSource, StaticGps
 from device.recognizer import PlateRead, ScriptedRecognizer
 from device.store import Store
 
-AUSTIN, ATLANTA = (30.2672, -97.7431), (33.7490, -84.3880)
+AUSTIN, LITTLE_ROCK = (30.2672, -97.7431), (34.7465, -92.2896)
 
 
 def make(gps, frames=3, plate="ABC123", conf=0.95, clock=None):
@@ -34,7 +34,7 @@ def test_confirmed_read_is_queued_with_state():
 
 
 def test_not_recorded_in_blocked_state():
-    agent, store = make(StaticGps(*ATLANTA))
+    agent, store = make(StaticGps(*LITTLE_ROCK))
     assert run(agent) == [] and store.all() == []
     assert agent.counters.skipped == {"geofenced": 1}
     assert not agent.fence_ok()

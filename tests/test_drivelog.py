@@ -11,7 +11,7 @@ from device.recognizer import PlateRead, ScriptedRecognizer
 from device.store import Store
 from device.sync import Syncer, Transport
 
-AUSTIN, ATLANTA = (30.2672, -97.7431), (33.7490, -84.3880)
+AUSTIN, LITTLE_ROCK = (30.2672, -97.7431), (34.7465, -92.2896)
 
 
 class NoFix(GpsSource):
@@ -27,7 +27,7 @@ def test_gate_refuses_frames_without_a_usable_fix_or_in_a_blocked_state():
     stale = type("S", (GpsSource,), {"latest": lambda self: Fix(*AUSTIN, at=time.monotonic() - 10, hdop=1)})()
     assert Agent(cfg, rec, stale, store).gate() == "frames_stale_gps_fix"
     assert Agent(cfg, rec, StaticGps(*AUSTIN, hdop=20), store).gate() == "frames_poor_gps_precision"
-    assert Agent(cfg, rec, StaticGps(*ATLANTA), store).gate() == "frames_in_blocked_state"
+    assert Agent(cfg, rec, StaticGps(*LITTLE_ROCK), store).gate() == "frames_in_blocked_state"
     a = Agent(cfg, rec, StaticGps(*AUSTIN), store)
     assert a.gate() is None and a.state_now() == "TX"
 
