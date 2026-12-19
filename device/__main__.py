@@ -9,6 +9,8 @@
     python -m device led-test --heartbeat                        # show the once-a-minute "all good" blink
     python -m device power-check                                 # is the car on? (uploading after you park)
     python -m device drives                                      # what the last drives saved, and why not
+    python -m device setup-server                                # pair and set the hotspot from a phone (alpr-setup.service)
+    python -m device pair                                        # pair from the command line: prints a code for the portal
     python -m device sync | status | purge
     sudo python -m device update [--check | --force | --rollback]   # signed updates from GitHub
 """
@@ -36,7 +38,7 @@ def _store(cfg):
 
 def _transports(cfg, relay=None):
     from .sync import HttpTransport, PhoneRelayTransport
-    ts = [HttpTransport(cfg.backend_url, cfg.read_api_key(), cfg.http_timeout_s)]
+    ts = [HttpTransport(cfg.backend_url, cfg.read_api_key, cfg.http_timeout_s)]
     if relay is not None:
         ts.append(PhoneRelayTransport(relay))
     return ts
@@ -55,6 +57,50 @@ def cmd_register(cfg, a):
             key = json.loads(r.read())["api_key"]
     cfg.write_api_key(key)
     print(f"registered {cfg.device_id}; config at {cfg.save()}; key stored at {cfg.key_path} (0600)")
+
+
+def cmd_setup_server(cfg, a):
+    from .setup import serve
+    serve(cfg, port=a.port)
+
+
+def cmd_pair(cfg, a):
+    """Pair from the command line: the camera asks for a code, the driver types it in the portal."""
+    from . import __version__
+    from .setup import Backend, SetupError, hardware_id
+    if cfg.read_api_key() and not a.force:
+        print("already paired (use --force to pair again, e.g. to another account)")
+        return 1
+    b = Backend(a.backend or cfg.backend_url, cfg.http_timeout_s)
+    try:
+        start = b.post("/v1/pairing", {"hardware_id": hardware_id(), "software_version": __version__})
+    except SetupError as e:
+        print(f"couldn't start pairing: {e.message}")
+        return 1
+    print(f"\n  Pairing code: {start['code']}\n\n  In the driver portal: Cameras > Pairing from the command line.\n"
+          f"  The code works for 15 minutes. Waiting...")
+    deadline = time.monotonic() + 15 * 60
+    while time.monotonic() < deadline:
+        time.sleep(start.get("poll_seconds", 5))
+        try:
+            r = b.post("/v1/pairing/poll", {"poll_token": start["poll_token"]})
+        except SetupError as e:
+            if e.status == 0:
+                continue
+            print(f"pairing failed: {e.message}")
+            return 1
+        if r["status"] == "paired":
+            if a.backend:
+                cfg.backend_url = a.backend
+            cfg.device_id = r.get("device_id") or cfg.device_id
+            cfg.write_api_key(r["api_key"])
+            cfg.save()
+            print(f"paired as {r.get('device_name')}; key stored at {cfg.key_path} (0600)")
+            return 0
+        if r["status"] == "expired":
+            break
+    print("the code expired; run `dalpr pair` again")
+    return 1
 
 
 def cmd_status(cfg, a):
@@ -252,6 +298,11 @@ def cmd_run(cfg, a):
     from .led import open_led
     led = open_led(cfg.led_pin, cfg.home, cfg.led_heartbeat_s)
     led.hello()
+    # Not paired yet: blink slowly until the setup page (alpr-setup.service) saves a key, then show
+    # "paired". Plates are still read and queued meanwhile; they upload once the key is there.
+    pairing = {"waiting": cfg.read_api_key() is None, "checked": time.monotonic()}
+    if pairing["waiting"]:
+        led.waiting_to_pair(True)
     syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
                                            led=led)
     from .power import ParkWatch, open_sense
@@ -293,6 +344,12 @@ def cmd_run(cfg, a):
                 logging.info("parked: stopped reading plates; uploading for up to %.0f s", cfg.park_upload_max_s)
                 break
             vclock["t"] = t
+            if pairing["waiting"] and time.monotonic() - pairing["checked"] > 5:
+                pairing["checked"] = time.monotonic()
+                if cfg.read_api_key() is not None:
+                    pairing["waiting"] = False
+                    logging.info("paired; uploads start with the next sync")
+                    led.paired()
             fix = gps.latest()
             # Focus and zoom follow speed; sweep near/mid/far while stopped (device/optics.py).
             optics = planner.update(fix.speed_mps if fix else None, t)
@@ -414,6 +471,11 @@ def main(argv=None):
     dr = sub.add_parser("drives", help="what the last runs read, saved and dropped, and why")
     dr.add_argument("-n", type=int, default=5, help="how many runs to show")
     dr.add_argument("--json", action="store_true")
+    ss = sub.add_parser("setup-server", help="the phone setup page on home Wi-Fi (run by alpr-setup.service)")
+    ss.add_argument("--port", type=int, default=80)
+    pa = sub.add_parser("pair", help="pair from the command line: prints a code to type in the driver portal")
+    pa.add_argument("--backend", help="server URL, if not the configured one")
+    pa.add_argument("--force", action="store_true", help="pair again even if this camera has a key")
     for name in ("status", "purge"):
         sub.add_parser(name)
     sub.add_parser("update", add_help=False, help="install a signed update from GitHub (root; see docs/UPDATES.md)")
@@ -430,7 +492,7 @@ def main(argv=None):
     cfg = Config.load(a.config)
     return {"register": cmd_register, "run": cmd_run, "status": cmd_status, "sync": cmd_sync,
             "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check,
-            "led-test": cmd_led_test, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
+            "led-test": cmd_led_test, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":

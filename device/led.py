@@ -10,6 +10,9 @@ Patterns:
 * one long (0.8 s) flash: a plate was confirmed but NOT saved (no usable GPS fix, etc.;
   ``python -m device drives`` says why);
 * three very short flickers every 15 s: no usable GPS fix, so plates are not being read;
+* slow steady blinking (1 s on, 1 s off): not paired yet. Open the driver portal on a phone on the
+  same home Wi-Fi and tap Add camera;
+* three long blinks: just paired;
 * fast steady flashing (about 6 a second): data is uploading. When it stops, everything that
   could be sent has been sent (``python -m device status`` shows anything still waiting).
 
@@ -56,6 +59,12 @@ class NullLed:
     def unhealthy(self):
         pass
 
+    def waiting_to_pair(self, on: bool):
+        pass
+
+    def paired(self):
+        pass
+
     def close(self):
         pass
 
@@ -75,6 +84,7 @@ class GpioLed:
         self.clock, self.timer = clock, timer
         self._lock = threading.RLock()
         self._uploading = False
+        self._pairing = False    # not paired yet: slow steady blinking until it is
         self._upload_since = 0.0
         self._pending = None     # timer: resume upload flashing after a one-shot, or stop it
         if led is None:
@@ -94,6 +104,35 @@ class GpioLed:
             self._led.blink(on_time=on_time, off_time=off_time, n=n, background=True)
             if self._uploading:
                 self._later(n * (on_time + off_time) + 0.3, self._upload_blink)
+            elif self._pairing:
+                self._later(n * (on_time + off_time) + 0.3, self._pair_blink)
+
+    # --- not paired yet: slow steady blinking, which no other pattern looks like ---
+    PAIR_ON_S = PAIR_OFF_S = 1.0
+
+    def waiting_to_pair(self, on: bool):
+        with self._lock:
+            if on == self._pairing:
+                return
+            self._pairing = on
+            if self._uploading:
+                return
+            self._cancel()
+            if on:
+                self._pair_blink()
+            else:
+                self._led.off()
+
+    def _pair_blink(self):
+        with self._lock:
+            if self._pairing and not self._uploading:
+                self._led.blink(on_time=self.PAIR_ON_S, off_time=self.PAIR_OFF_S, n=None, background=True)
+
+    def paired(self):
+        """Three long blinks: the camera just got its key."""
+        with self._lock:
+            self._pairing = False
+        self._once(0.6, 0.4, 3)
 
     def confirmed(self):
         """Two quick flashes per confirmed plate. A new plate restarts the pattern."""
@@ -120,6 +159,10 @@ class GpioLed:
                 if not self._uploading:
                     return
                 self._uploading = False
+                if self._pairing:
+                    self._cancel()
+                    self._pair_blink()
+                    return
                 left = self.UPLOAD_MIN_S - (self.clock() - self._upload_since)
                 if left > 0:
                     self._cancel()
@@ -164,7 +207,7 @@ class GpioLed:
             now = self.clock()
             if self._last_heartbeat is not None and now - self._last_heartbeat < self.heartbeat_s:
                 return
-            if self._uploading or now - self._last_once < self.QUIET_AFTER_ONCE_S:
+            if self._uploading or self._pairing or now - self._last_once < self.QUIET_AFTER_ONCE_S:
                 return  # try again on a later frame
             self._last_heartbeat = now
             self._once(self.HEARTBEAT_ON_S, 0.0, 1)
@@ -181,7 +224,7 @@ class GpioLed:
         if now - getattr(self, "_last_no_gps", -1e9) < every_s:
             return
         self._last_no_gps = now
-        if self._uploading:
+        if self._uploading or self._pairing:
             return  # flashing already shows the device is alive; uploads don't need GPS
         self._once(0.05, 0.15, 3)
 

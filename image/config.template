@@ -1,0 +1,17 @@
+# pi-gen settings for the dalpr image (bookworm-arm64 branch). The workflow fills in @...@.
+IMG_NAME="dalpr-@VERSION@"
+RELEASE="bookworm"
+DEPLOY_COMPRESSION="xz"
+COMPRESSION_LEVEL=6
+LOCALE_DEFAULT="en_US.UTF-8"
+KEYBOARD_KEYMAP="us"
+KEYBOARD_LAYOUT="English (US)"
+TIMEZONE_DEFAULT="America/New_York"
+TARGET_HOSTNAME="dalpr"
+FIRST_USER_NAME="dalpr"
+# A random password nobody keeps: there's no console login or SSH unless the builder sets a user
+# and turns SSH on in Raspberry Pi Imager's settings.
+FIRST_USER_PASS="@PASSWORD@"
+DISABLE_FIRST_BOOT_USER_RENAME=1
+ENABLE_SSH=0
+STAGE_LIST="stage0 stage1 stage2 stage-dalpr"

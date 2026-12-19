@@ -75,7 +75,12 @@ fi
 install -m 644 "$SRC/deploy/alpr-device.service" "$UNIT"
 install -m 644 "$SRC/deploy/alpr-update.service" /etc/systemd/system/alpr-update.service
 install -m 644 "$SRC/deploy/alpr-update.timer" /etc/systemd/system/alpr-update.timer
+# The phone setup page (pairing, hotspot) and what it may change in NetworkManager.
+install -m 644 "$SRC/deploy/alpr-setup.service" /etc/systemd/system/alpr-setup.service
+install -d /etc/polkit-1/rules.d
+install -m 644 "$SRC/deploy/50-alpr-poweroff.rules" "$SRC/deploy/51-alpr-network.rules" /etc/polkit-1/rules.d/
+systemctl restart polkit 2>/dev/null || true
 systemctl daemon-reload
-systemctl enable --now alpr-device alpr-update.timer
+systemctl enable --now alpr-device alpr-setup alpr-update.timer
 echo "done: $ROOT/current -> releases/$VER; updates checked 5 min after boot and every 30 min"
 echo "status: systemctl list-timers alpr-update.timer; journalctl -u alpr-update"

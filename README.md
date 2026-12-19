@@ -107,7 +107,7 @@ for them.
 | No collection in ME, NH, AR, GA | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
 | Trustworthy time and place | Needs a GPS fix under 3 s old with HDOP ≤ 5. The sighting's time is the satellites' UTC time, never the system clock. No GPS time, no record. |
 | No junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
-| Your account key stays on the device | `register` stores the API key in `$ALPR_HOME/api_key` (mode 0600). It never crosses Bluetooth. |
+| Your camera key stays on the device | Pairing stores the camera's own key in `$ALPR_HOME/api_key` (mode 0600). The phone that pairs it never sees it, and it never crosses Bluetooth. |
 | Only signed code runs | Updates must be signed with the project's offline release key; anyone can rebuild a release and check it matches ([docs/UPDATES.md](docs/UPDATES.md)). |
 
 ## Where you can use it
@@ -166,17 +166,16 @@ programming. In short:
 
 1. **Print the case** from [`enclosure/stl/pi4/`](enclosure/stl/pi4) (or `mvp/` for a Pi 5) in ASA
    or PETG, not PLA: a parked car's dash gets hotter than PLA can take. About 5-6 hours.
-2. **Flash the microSD** with Raspberry Pi OS Lite (64-bit) using Raspberry Pi Imager, with your WiFi
-   and SSH turned on.
+2. **Flash the microSD** with the ready-made dalpr image in Raspberry Pi Imager, with your home Wi-Fi
+   in Imager's settings.
 3. **Solder four wires to the GPS module**, and wire the status LED through its resistor.
 4. **Assemble**: camera to the front wall, Pi to the floor, GPS and antenna under the lid, wires
    onto the GPIO pins, lid on, hood on.
-5. **Install the software** on the bench at home: a dozen commands that set up the GPS as the clock,
-   install this repository, and start the service.
-6. **Get a first GPS fix** outdoors (5-15 minutes the very first time, under a minute after that).
-7. **Register** the device to your contributor account.
-8. **Mount it** behind the rear-view mirror, plug it into the 12 V socket, and drive.
-9. **Check your first drive** with `dalpr drives`, and turn on signed automatic updates.
+5. **Add it from your phone** at home: plug it in, tap **Add camera** in the driver portal, open the
+   camera's setup page and type the code. Add your phone's hotspot there too if you like.
+6. **Mount it** behind the rear-view mirror, plug it into the 12 V socket, and drive. The first GPS
+   fix outdoors takes 5-15 minutes, under a minute after that.
+7. **Check your first drive** in the driver portal. Updates install themselves.
 
 ![Inside the box](enclosure/renders/pi4_inside.png)
 
@@ -187,6 +186,8 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 | LED | Meaning |
 |---|---|
 | one 1 s flash | started |
+| slow steady blinking (1 s on, 1 s off) | **not paired yet**: add it in the driver portal from a phone on the same Wi-Fi |
+| three long blinks | just paired |
 | one short blink every minute | **all good**: camera, GPS and location OK, reading plates |
 | two quick flashes | a plate was read **and saved** |
 | one long flash | a plate was read but **not saved** (`dalpr drives` says why) |
@@ -194,8 +195,7 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 | fast steady flashing | **uploading**. When it stops, it's safe to switch the car off |
 | nothing at all | in or near a blocked state (ME, NH, AR, GA): not reading, on purpose |
 
-Useful commands, run on the Pi over SSH (`dalpr` is the shortcut that
-[the build guide](docs/BUILD.md#7-install-the-software) sets up):
+If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the image sets up):
 
 ```bash
 dalpr drives          # what each drive read, saved and dropped, and why
@@ -205,13 +205,13 @@ dalpr led-test        # check the LED wiring
 journalctl -u alpr-device -f      # live log
 ```
 
-To upload on the road, add your phone's hotspot as a second WiFi network:
-`sudo nmcli dev wifi connect "<hotspot name>" password "<password>"`. Otherwise everything uploads
-when you get home.
+To upload on the road, add your phone's hotspot on the camera's setup page: in the driver portal, tap
+**Hotspot** next to the camera while it and your phone are on your home Wi-Fi. Otherwise everything
+uploads when you get home.
 
 ## How you get paid
 
-You register the device to a **contributor account** on the network. Each sighting it uploads is
+You pair the camera with your **driver account** in the driver portal. Each sighting it uploads is
 stored under that account. When a verified buyer pays to look up a plate and your sighting is the
 one delivered, the sale price, minus the platform's fee, is credited to you. Earnings are held for a
 short fraud and chargeback window, then you can cash out once you pass the minimum payout. Prices,
