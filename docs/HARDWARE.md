@@ -203,7 +203,7 @@ patterns are the same as on the single LED older builds used, so a one-colour LE
 Uploads go over WiFi (home, or a phone hotspot) whenever the backend answers, every 30 s and once more
 when `run` stops. A plate read during an upload shows its own pattern, then the fast flashing picks up
 again. If the car has no WiFi in reach, nothing flashes and the data waits for the next time it has.
-`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test --upload` shows the pattern, and `led-test --heartbeat` shows the once-a-minute blink. Set
+`dalpr led-test --upload` shows the pattern, and `dalpr led-test --heartbeat` shows the once-a-minute blink. Set
 `led_heartbeat_s` (or `ALPR_LED_HEARTBEAT_S`) to change the interval; `0` turns the heartbeat off.
 
 Plates are only read when a confirmed plate could be saved: a fresh GPS fix with good precision,
