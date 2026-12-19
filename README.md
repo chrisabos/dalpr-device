@@ -199,7 +199,7 @@ If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the i
 
 ```bash
 dalpr drives          # what each drive read, saved and dropped, and why
-dalpr status          # registration, queue, last run
+dalpr status          # registration, queue, last run, miles and hours so far
 dalpr gps-check       # satellites, fix, and what's wrong if there's none
 dalpr led-test        # check the LED wiring
 journalctl -u alpr-device -f      # live log
@@ -208,6 +208,10 @@ journalctl -u alpr-device -f      # live log
 To upload on the road, add your phone's hotspot on the camera's setup page: in the driver portal, tap
 **Hotspot** next to the camera while it and your phone are on your home Wi-Fi. Otherwise everything
 uploads when you get home.
+
+The camera also keeps a daily tally of **miles driven, hours on, hours moving, hours reading plates and
+plates read**, and sends it with the uploads; the driver portal shows it next to the camera. It is
+totals only: no positions or routes (`device/metrics.py`).
 
 ## How you get paid
 

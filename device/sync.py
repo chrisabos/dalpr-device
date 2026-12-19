@@ -14,6 +14,8 @@ until the device is re-registered.
 
 Photos go after the sightings, over HTTPS only (``PUT /v1/sightings/{id}/photo``): the BLE
 relay is too slow for images, so when only the phone relay is up they wait for WiFi/hotspot.
+Daily miles driven and hours online (``device/metrics.py``) go last, the same way
+(``POST /v1/device/metrics``).
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import json
 import logging
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -98,6 +101,10 @@ class HttpTransport(Transport):
     def upload_photo(self, server_id: str, jpeg: bytes) -> dict:
         """Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change."""
         return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg")
+
+    def send_metrics(self, days: list[dict]) -> dict:
+        """Per-day miles and online time (device/metrics.py). Raises like submit."""
+        return self._request("POST", "/v1/device/metrics", {"days": days})
 
 
 class RelayServer:
@@ -186,12 +193,14 @@ class PhoneRelayTransport(Transport):
 
 class Syncer:
     def __init__(self, store: Store, transports: list[Transport], batch_size: int = 200, clock=None,
-                 photos_per_sync: int = 50, led=None):
+                 photos_per_sync: int = 50, led=None, metrics=None):
         self.store, self.transports, self.batch_size = store, transports, batch_size
         self.led = led  # status LED: flashes fast while data is going out (device/led.py)
         self.photos_per_sync = photos_per_sync
         self.clock = clock  # GpsClock or None (system clock)
         self.auth_failed = False
+        self.metrics = metrics  # device/metrics.py: daily miles and online hours
+        self._metrics_paused_until = 0.0
 
     def sync_once(self) -> dict:
         """Drain the queue through the first available path. Returns a summary."""
@@ -244,6 +253,7 @@ class Syncer:
                 summary["sent"] += len(batch)
             else:
                 self._upload_photos(t, summary)
+                self._send_metrics(t, summary)
                 return summary  # queue drained
         return summary
 
@@ -269,3 +279,28 @@ class Syncer:
                 continue
             self.store.photo_done(p["id"])
             summary["photos"] = summary.get("photos", 0) + 1
+
+    def _send_metrics(self, t: Transport, summary: dict) -> None:
+        if self.metrics is None or not hasattr(t, "send_metrics") or self.auth_failed:
+            return
+        if time.monotonic() < self._metrics_paused_until:
+            return
+        days = self.metrics.unsent()
+        if not days:
+            return
+        try:
+            t.send_metrics(days)
+        except Unavailable as e:
+            log.info("metrics upload paused: %s", e)
+            return
+        except AuthError as e:
+            log.error("auth failed: %s", e)
+            self.auth_failed = True
+            summary["error"] = "auth"
+            return
+        except Exception as e:  # e.g. a server too old to take metrics: try again in an hour
+            log.warning("server refused metrics, retrying in an hour: %s", e)
+            self._metrics_paused_until = time.monotonic() + 3600
+            return
+        self.metrics.mark_sent(days)
+        summary["metrics_days"] = len(days)
