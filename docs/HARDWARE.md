@@ -189,15 +189,18 @@ An LED on GPIO17 shows what the device is doing:
 | Pattern | Meaning |
 |---|---|
 | one 1 s flash | `run` started |
+| one short (0.3 s) blink every minute | **all good**: frames coming from the camera, a fresh and precise GPS fix, outside every blocked state, plates being read. Skipped while uploading |
 | two quick flashes | a plate was confirmed **and saved** to the upload queue |
 | one long (0.8 s) flash | a plate was confirmed but **not saved**; `python -m device drives` says why |
 | three short flickers every 15 s | no usable GPS fix, so plates are **not being read**; run `gps-check` |
 | fast steady flashing (about 6 a second) | data is **uploading**. When it stops, everything that could be sent has gone, so it's safe to switch the car off |
+| no heartbeat, no flickers | inside (or within 2 km of) a blocked state: not reading, on purpose. If the device is somewhere else, check the service (`systemctl status alpr-device`) |
 
 Uploads go over WiFi (home, or a phone hotspot) whenever the backend answers, every 30 s and once more
 when `run` stops. A plate read during an upload shows its own pattern, then the fast flashing picks up
 again. If the car has no WiFi in reach, nothing flashes and the data waits for the next time it has.
-`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test --upload` shows the pattern.
+`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test --upload` shows the pattern, and `led-test --heartbeat` shows the once-a-minute blink. Set
+`led_heartbeat_s` (or `ALPR_LED_HEARTBEAT_S`) to change the interval; `0` turns the heartbeat off.
 
 Plates are only read when a confirmed plate could be saved: a fresh GPS fix with good precision,
 outside every blocked state and its 2 km border buffer. Without a fix the device can't tell

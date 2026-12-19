@@ -258,7 +258,8 @@ in the upper one, red wire of the buck converter (P23) to the tap, black to a ch
 ## 11. First drive
 
 Drive somewhere with parked cars, **outside ME, NH, AR and GA**: a residential street, a parking
-lot, a downtown block. Two quick flashes is a plate saved. When you get home and the LED's fast
+lot, a downtown block. A short blink once a minute means it's reading; two quick flashes is a
+plate saved. When you get home and the LED's fast
 flashing stops, the upload is done.
 
 Then SSH in and see how it went:

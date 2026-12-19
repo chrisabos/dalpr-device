@@ -48,8 +48,8 @@ building one at home. The server it uploads to is
   photo even exists, so a buyer can check the read was right.
 - **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
   with automatic rollback.
-- **Shows you what it's doing** with one LED: two quick flashes for each plate saved, a flicker
-  when it has no GPS, fast flashing while it uploads.
+- **Shows you what it's doing** with one LED: a short blink once a minute while all is well, two
+  quick flashes for each plate saved, a flicker when it has no GPS, fast flashing while it uploads.
 
 ## How it works
 
@@ -187,10 +187,12 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 | LED | Meaning |
 |---|---|
 | one 1 s flash | started |
+| one short blink every minute | **all good**: camera, GPS and location OK, reading plates |
 | two quick flashes | a plate was read **and saved** |
 | one long flash | a plate was read but **not saved** (`dalpr drives` says why) |
 | three flickers every 15 s | no GPS fix, so it isn't reading |
 | fast steady flashing | **uploading**. When it stops, it's safe to switch the car off |
+| nothing at all | in or near a blocked state (ME, NH, AR, GA): not reading, on purpose |
 
 Useful commands, run on the Pi over SSH (`dalpr` is the shortcut that
 [the build guide](docs/BUILD.md#7-install-the-software) sets up):

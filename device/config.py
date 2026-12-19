@@ -68,6 +68,7 @@ class Config:
 
     # --- status LED ---
     led_pin: int = 17                   # BCM GPIO number (17 = physical pin 11); -1 = no LED
+    led_heartbeat_s: float = 60.0       # one short "all good" blink this often while plates are being read; 0 = off
 
     # --- parked uploads (see device/power.py and docs/HARDWARE.md "Uploading after you park") ---
     power_sense: str = "none"           # how the device knows the car is on: "lifepo4wered" (UPS HAT), "gpio", "none"

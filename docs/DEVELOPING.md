@@ -64,7 +64,7 @@ device/
   store.py          SQLite queue, dedupe, retention, latest photo per plate
   photo.py          vehicle crop around the plate, face blur, small JPEG without EXIF
   faces.py          on-device face detection (YuNet, data/) and irreversible blurring
-  led.py            status LED on GPIO17 (pin 11): blinks on each confirmed plate
+  led.py            status LED on GPIO17 (pin 11): minute heartbeat, plate flashes, upload flashing
   fieldlog.py       per-frame read-rate log and report for test drives (no plate text)
   sync.py           HTTP transport, phone relay transport, failover
   relay_protocol.py BLE message chunking

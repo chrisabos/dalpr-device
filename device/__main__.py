@@ -6,6 +6,7 @@
     python -m device run --source picam --gps gpsd               # Raspberry Pi (add --no-photos for text only)
     python -m device gps-check --gps uart                        # test a GPIO-wired GPS (GY-GPS6MV2)
     python -m device led-test                                    # blink the status LED (GPIO17, pin 11)
+    python -m device led-test --heartbeat                        # show the once-a-minute "all good" blink
     python -m device power-check                                 # is the car on? (uploading after you park)
     python -m device drives                                      # what the last drives saved, and why not
     python -m device sync | status | purge
@@ -175,6 +176,15 @@ def cmd_led_test(cfg, a):
         finally:
             led.close()
         return 0
+    if a.heartbeat:
+        print(f"GPIO{cfg.led_pin}: {a.times} single short blinks, 3 s apart, as once a minute when all is well")
+        try:
+            for _ in range(a.times):
+                led._once(led.HEARTBEAT_ON_S, 0.0, 1)
+                time.sleep(3.0)
+        finally:
+            led.close()
+        return 0
     print(f"blinking GPIO{cfg.led_pin} (physical pin 11 for GPIO17) {a.times} times, as on a confirmed plate")
     try:
         for _ in range(a.times):
@@ -240,7 +250,7 @@ def cmd_run(cfg, a):
         from .ble_peripheral import BlePeripheral
         relay = BlePeripheral()
     from .led import open_led
-    led = open_led(cfg.led_pin, cfg.home)
+    led = open_led(cfg.led_pin, cfg.home, cfg.led_heartbeat_s)
     led.hello()
     syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
                                            led=led)
@@ -298,6 +308,7 @@ def cmd_run(cfg, a):
             if why:
                 # No usable GPS fix, or inside (or near) a blocked state: don't run recognition at all.
                 agent.counters.skip(why)
+                led.unhealthy()  # no heartbeat while plates aren't being read (blocked state stays dark)
                 if why != "frames_in_blocked_state":
                     led.no_gps()
                     if time.monotonic() - gps_warned > 60:
@@ -310,6 +321,7 @@ def cmd_run(cfg, a):
                     time.sleep(1)
                 continue
             drive.state_tick(agent.state_now())
+            led.healthy()  # camera, GPS and geofence all OK: one short blink a minute
             utc = start_utc + timedelta(seconds=t) if is_file else None
             confirmed_before = agent.counters.confirmed
             agent.process(frame, t, utc)
@@ -394,6 +406,7 @@ def main(argv=None):
     lt = sub.add_parser("led-test", help="blink the status LED to check its wiring")
     lt.add_argument("--times", type=int, default=5)
     lt.add_argument("--upload", action="store_true", help="show the uploading pattern instead")
+    lt.add_argument("--heartbeat", action="store_true", help="show the once-a-minute 'all good' blink instead")
     fr = sub.add_parser("fieldreport", help="summarise a --field-log CSV")
     fr.add_argument("log")
     sy = sub.add_parser("sync")
