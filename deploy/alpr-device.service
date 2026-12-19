@@ -13,7 +13,7 @@ WorkingDirectory=/opt/alpr-device/current
 # UART: /dev/ttyAMA0 on a Pi 5, /dev/serial0 on a Pi 4). Without gpsd use --gps uart instead.
 ExecStart=/opt/alpr-device/.venv/bin/python -m device run --source picam --gps gpsd
 SupplementaryGroups=dialout gpio
-# Status LED on GPIO17 (pin 11). lgpio needs a writable working dir for its scratch files.
+# Status light: RGB LED on GPIO22/17/23 (pins 15, 11, 16), or one LED on GPIO17. lgpio needs a writable working dir for its scratch files.
 Environment=LG_WD=/var/lib/alpr-device
 Restart=always
 RestartSec=5

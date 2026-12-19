@@ -66,8 +66,12 @@ class Config:
     max_fix_age_s: float = 3.0          # older fix => do not record
     max_hdop: float = 5.0               # worse precision => do not record
 
-    # --- status LED ---
-    led_pin: int = 17                   # BCM GPIO number (17 = physical pin 11); -1 = no LED
+    # --- status light (see device/led.py) ---
+    led_type: str = "rgb"               # "rgb": one RGB LED (colours); "single": one plain LED on led_pin; "none"
+    led_rgb_pins: list[int] = field(default_factory=lambda: [22, 17, 23])  # BCM red, green, blue = pins 15, 11, 16
+    led_common_anode: bool = False      # True for a common-anode RGB LED (common leg to 3.3 V, pin 1)
+    led_brightness: float = 1.0         # 0.05-1: dims every colour (PWM), for night driving
+    led_pin: int = 17                   # led_type "single": BCM GPIO number (17 = physical pin 11); -1 = no LED at all
     led_heartbeat_s: float = 60.0       # one short "all good" blink this often while plates are being read; 0 = off
 
     # --- parked uploads (see device/power.py and docs/HARDWARE.md "Uploading after you park") ---
@@ -113,6 +117,10 @@ class Config:
                 continue
             if f.name == "blocked_states":
                 setattr(cfg, f.name, [s.strip().upper() for s in env.split(",") if s.strip()])
+            elif isinstance(getattr(cfg, f.name), list):
+                cur = getattr(cfg, f.name)
+                conv = type(cur[0]) if cur else str
+                setattr(cfg, f.name, [conv(s.strip()) for s in env.strip("[]").split(",") if s.strip()])
             else:
                 cur = getattr(cfg, f.name)
                 setattr(cfg, f.name, type(cur)(env) if not isinstance(cur, bool) else env.lower() in ("1", "true"))

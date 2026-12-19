@@ -2,7 +2,7 @@
 
 Chris's call (2026-12-13): keep the device on cigarette-lighter power and pick a UPS later.
 Until then the status LED flashes fast while data uploads, so you can wait for it to stop
-before switching the car off (see HARDWARE.md, "Status LED").
+before switching the car off (see HARDWARE.md, "Status light").
 
 The software side already exists (alpr-device 0.4.0, `device/power.py`) and is off by default
 (`power_sense="none"`).

@@ -23,8 +23,8 @@ Everything for one working device on a Raspberry Pi 4, powered from the car's 12
 | P9 | M2 / M2.5 / M3 countersunk + cap screw and nut assortment | 1 | [Amazon](https://www.amazon.com/dp/B0GR93P56C) | $15 | 4x M2.5x6; 6x M2.5x8; 4x M3x8 countersunk |
 | P10 | M2 self-tapping screw assortment | 1 | [Amazon](https://www.amazon.com/dp/B07VQZXGH2) | $8 | 4x M2x5 for the camera board |
 | P11 | 1/4-20 stainless hex nuts | 1 | [Amazon](https://www.amazon.com/dp/B07D7Y65WK) | $7 | One is captive in the lid |
-| P12 | Female-to-female jumper wires 20 cm | 1 | [Search Amazon](https://www.amazon.com/s?k=dupont+jumper+wires+female+to+female+20cm) | $6 | 4 for the GPS + 2 for the LED |
-| P13 | 5 mm LED + 330 ohm resistor assortment | 1 | [Search Amazon](https://www.amazon.com/s?k=5mm+led+assortment+with+resistors) | $8 | One LED and one 220-470 ohm resistor are used |
+| P12 | Female-to-female jumper wires 20 cm | 1 | [Search Amazon](https://www.amazon.com/s?k=dupont+jumper+wires+female+to+female+20cm) | $6 | 4 for the GPS + 4 for the RGB LED |
+| P13 | 5 mm RGB LED, diffused, common cathode, with resistors | 1 | [Search Amazon](https://www.amazon.com/s?k=5mm+rgb+led+diffused+common+cathode+with+resistors) | $8 | One LED is used: 220 ohm on red, 100 ohm on green and blue. If the kit has only one value, any 100-220 ohm works |
 | P14 | ASA filament 1 kg (white or light grey) | 1 | [Search Amazon](https://www.amazon.com/s?k=ASA+filament+1.75mm+white) | $25 | Tub and lid. PETG if your printer has no enclosure. Not PLA |
 | P15 | Matte black PETG or ASA filament | 1 | [Search Amazon](https://www.amazon.com/s?k=matte+black+PETG+filament+1.75mm) | $22 | Camera hood only (about 5 g); skip if you already have black |
 
@@ -96,6 +96,6 @@ Buy the core build first and do a [field test](FIELD_TEST.md); these are for whe
 |---|---|
 | Pi, fan, camera | Inside the printed box; the camera looks out through the hood |
 | GPS module + antenna (P4) | Clamped under the lid by two printed brackets; the antenna looks up through a window |
-| LED + resistor (P13) | GPIO pin 11 and GND pin 9, on wires long enough to put the LED where you can see it from the driver's seat |
+| RGB LED + resistors (P13) | Pushed into the hole in the box's rear wall, which faces the driver; wired to GPIO pins 15 (red), 11 (green), 16 (blue) and GND pin 9 |
 | Car charger + cable (P6, P7) | In the 12 V socket, cable up the A-pillar to the Pi's USB-C |
 | Suction mount (P8) | Windshield, behind the rear-view mirror; screws into the nut (P11) in the lid |

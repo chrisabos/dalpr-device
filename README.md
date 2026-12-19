@@ -48,8 +48,9 @@ building one at home. The server it uploads to is
   photo even exists, so a buyer can check the read was right.
 - **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
   with automatic rollback.
-- **Shows you what it's doing** with one LED: a short blink once a minute while all is well, two
-  quick flashes for each plate saved, a flicker when it has no GPS, fast flashing while it uploads.
+- **Shows you what it's doing** with one colour LED in the back of the box: a short green blink
+  once a minute while all is well, two quick green flashes for each plate saved, yellow flickers
+  when it has no GPS, fast cyan flashing while it uploads, red for a plate it couldn't save.
 
 ## How it works
 
@@ -143,7 +144,7 @@ tested on.
 | P10 | M2 self-tapping screw assortment | [Amazon](https://www.amazon.com/dp/B07VQZXGH2) | $8 |
 | P11 | 1/4-20 stainless hex nuts | [Amazon](https://www.amazon.com/dp/B07D7Y65WK) | $7 |
 | P12 | Female-to-female jumper wires 20 cm | [Search Amazon](https://www.amazon.com/s?k=dupont+jumper+wires+female+to+female+20cm) | $6 |
-| P13 | 5 mm LED + 330 ohm resistor assortment | [Search Amazon](https://www.amazon.com/s?k=5mm+led+assortment+with+resistors) | $8 |
+| P13 | 5 mm RGB LED, diffused, common cathode, with resistors | [Search Amazon](https://www.amazon.com/s?k=5mm+rgb+led+diffused+common+cathode+with+resistors) | $8 |
 | P14 | ASA filament 1 kg (white or light grey) | [Search Amazon](https://www.amazon.com/s?k=ASA+filament+1.75mm+white) | $25 |
 | P15 | Matte black PETG or ASA filament | [Search Amazon](https://www.amazon.com/s?k=matte+black+PETG+filament+1.75mm) | $22 |
 
@@ -168,9 +169,9 @@ programming. In short:
    or PETG, not PLA: a parked car's dash gets hotter than PLA can take. About 5-6 hours.
 2. **Flash the microSD** with the ready-made dalpr image in Raspberry Pi Imager, with your home Wi-Fi
    in Imager's settings.
-3. **Solder four wires to the GPS module**, and wire the status LED through its resistor.
+3. **Solder four wires to the GPS module**, and a resistor to each colour leg of the RGB status LED.
 4. **Assemble**: camera to the front wall, Pi to the floor, GPS and antenna under the lid, wires
-   onto the GPIO pins, lid on, hood on.
+   onto the GPIO pins, LED into the hole in the rear wall, lid on, hood on.
 5. **Add it from your phone** at home: plug it in, tap **Add camera** in the driver portal, open the
    camera's setup page and type the code. Add your phone's hotspot there too if you like.
 6. **Mount it** behind the rear-view mirror, plug it into the 12 V socket, and drive. The first GPS
@@ -185,15 +186,17 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 
 | LED | Meaning |
 |---|---|
-| one 1 s flash | started |
-| slow steady blinking (1 s on, 1 s off) | **not paired yet**: add it in the driver portal from a phone on the same Wi-Fi |
-| three long blinks | just paired |
-| one short blink every minute | **all good**: camera, GPS and location OK, reading plates |
-| two quick flashes | a plate was read **and saved** |
-| one long flash | a plate was read but **not saved** (`dalpr drives` says why) |
-| three flickers every 15 s | no GPS fix, so it isn't reading |
-| fast steady flashing | **uploading**. When it stops, it's safe to switch the car off |
+| one 1 s white flash | started |
+| slow steady blue blinking (1 s on, 1 s off) | **not paired yet**: add it in the driver portal from a phone on the same Wi-Fi |
+| three long green blinks | just paired |
+| one short green blink every minute | **all good**: camera, GPS and location OK, reading plates |
+| two quick green flashes | a plate was read **and saved** |
+| one long red flash | a plate was read but **not saved** (`dalpr drives` says why) |
+| three yellow flickers every 15 s | no GPS fix, so it isn't reading |
+| fast steady cyan flashing | **uploading**. When it stops, it's safe to switch the car off |
 | nothing at all | in or near a blocked state (ME, NH, AR, GA): not reading, on purpose |
+
+The blink patterns are the same with a single plain LED (older builds), just in one colour.
 
 If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the image sets up):
 
@@ -201,7 +204,7 @@ If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the i
 dalpr drives          # what each drive read, saved and dropped, and why
 dalpr status          # registration, queue, last run
 dalpr gps-check       # satellites, fix, and what's wrong if there's none
-dalpr led-test        # check the LED wiring
+dalpr led-test --colors   # check the LED wiring: red, green, blue, then white
 journalctl -u alpr-device -f      # live log
 ```
 
