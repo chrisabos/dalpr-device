@@ -6,7 +6,7 @@ the **Camera Module 3**, a **NEO-6M GPS module** inside the case, and power from
 socket. Pi 5 differences are noted where they matter.
 
 **Time:** about 6 hours of 3D printing, plus an afternoon of assembly and setup.
-**Skills:** basic soldering (four wires), and copying commands into a terminal over SSH.
+**Skills:** basic soldering (four wires). No terminal needed: you set the camera up from your phone.
 **Cost:** about $200-240 in parts; see [PARTS.md](PARTS.md). Part numbers like **P4** below refer to it.
 
 Contents:
@@ -17,13 +17,12 @@ Contents:
 4. [Prepare the GPS module](#4-prepare-the-gps-module)
 5. [Prepare the status LED](#5-prepare-the-status-led)
 6. [Assemble](#6-assemble)
-7. [Install the software](#7-install-the-software)
-8. [Get a GPS fix](#8-get-a-gps-fix)
-9. [Register and start the service](#9-register-and-start-the-service)
-10. [Install it in the car](#10-install-it-in-the-car)
-11. [First drive](#11-first-drive)
-12. [Turn on automatic updates](#12-turn-on-automatic-updates)
-13. [Troubleshooting](#troubleshooting)
+7. [Add the camera from your phone](#7-add-the-camera-from-your-phone)
+8. [Install it in the car](#8-install-it-in-the-car)
+9. [First drive](#9-first-drive)
+10. [Updates](#10-updates)
+11. [Troubleshooting](#troubleshooting)
+12. [Appendix: set it up over SSH instead](#appendix-set-it-up-over-ssh-instead)
 
 ---
 
@@ -40,7 +39,6 @@ Before you start, check:
 - Your car's 12 V socket **turns off with the ignition**. Turn the car off, wait a minute, and see
   whether a phone still charges from it. If the socket is always on, use the hardwired fuse-tap
   setup (P23 + P24) on an ignition-switched fuse instead, or the device will flatten your battery.
-
 ## 2. Print the case
 
 Files are in [`enclosure/stl/`](../enclosure/stl). For a Pi 4 print:
@@ -67,21 +65,26 @@ Files are in [`enclosure/stl/`](../enclosure/stl). For a Pi 4 print:
 Full print settings, the visor clip and the camera-upgrade variants: [enclosure/README.md](../enclosure/README.md).
 
 ![The printed parts, exploded](../enclosure/renders/pi4_exploded.png)
-
 ## 3. Flash the microSD card
+
+The dalpr image is Raspberry Pi OS Lite (64-bit) with the camera software already installed. You
+give it your home Wi-Fi in Raspberry Pi Imager, and the camera does the rest.
 
 1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) on your computer and put
    the microSD card (P5) in your card reader (T3).
-2. Choose your Pi model, then **Raspberry Pi OS Lite (64-bit)**.
-3. In the settings (the gear, or "Edit settings"), set:
-   - a hostname, for example `pi-alpr`
-   - a username and password
-   - your **home WiFi** name and password, and your country
-   - **Enable SSH** (password authentication is fine)
-4. Write the card, put it in the Pi, and power the Pi from a proper supply (B1). After a couple of
-   minutes you can log in from your computer: `ssh <your user>@pi-alpr.local`.
+2. Tell Imager where the dalpr image is: in **App options**, choose **Content repository**, then
+   **Use custom URL**, and paste
+   `https://github.com/chrisabos/dalpr-device/releases/latest/download/dalpr-imager.json`.
+   (Or start Imager from a terminal with `rpi-imager --repo <that URL>`.)
+3. Choose your Pi model, then **dalpr camera** as the operating system, then your card.
+4. When Imager offers to customise the OS, edit the settings:
+   - your **home Wi-Fi** name and password, and your **country**. This is the one setting you need.
+   - leave the hostname as `dalpr`.
+   - a username, password and SSH only if you want to log in to the camera later. You don't need them.
+5. Write the card.
 
-Set it up on your desk before anything goes in the car. It's much easier to debug there.
+Your Wi-Fi password stays on the card; it isn't sent anywhere else. To change your home Wi-Fi later,
+or to start over, flash the card again the same way and add the camera again in step 7.
 
 ## 4. Prepare the GPS module
 
@@ -96,7 +99,6 @@ The GPS module (P4) gives every sighting its position and its time. Its pins are
 
 Soldered wires are the point here. Push-on header wires shake loose in a car; on our first test
 drive a loose GPS wire meant the device read plates for an hour and saved none of them.
-
 ## 5. Prepare the status LED
 
 The LED (from P13) tells you the device is working without looking at a screen.
@@ -106,7 +108,6 @@ The LED (from P13) tells you the device is working without looking at a screen.
 3. Cover the joints with heat-shrink (T2) so they can't touch anything.
 
 Never connect an LED to a Pi pin without the resistor: it can burn out the pin.
-
 ## 6. Assemble
 
 Follow the [assembly steps in the enclosure guide](../enclosure/README.md#assembly) (and its
@@ -138,8 +139,88 @@ Follow the [assembly steps in the enclosure guide](../enclosure/README.md#assemb
 8. **Hood:** 2x M2.5x8 screws through the front wall.
 
 ![GPS module and antenna under the lid](../enclosure/renders/gps_inside.png)
+## 7. Add the camera from your phone
 
-## 7. Install the software
+Do this at home, on your desk, before anything goes in the car.
+
+1. Put the card in the Pi and plug the Pi into a proper USB-C supply (B1) within reach of your home
+   Wi-Fi. After one long flash, the LED **blinks slowly (1 s on, 1 s off)**: the camera is online
+   and waiting to be paired. The first boot takes 2-3 minutes.
+2. On your phone, **connected to the same home Wi-Fi**, open the driver portal, go to **Cameras**
+   and tap **Add camera**. It shows an 8-character code and an **Open camera setup** button for the
+   camera it found on your Wi-Fi.
+3. Tap **Open camera setup**. On the camera's page, type the code, give the camera a name, and if
+   you want it to upload on the road, add your **phone's hotspot** name and password. Tap
+   **Pair camera**.
+4. The LED gives **three long blinks**, and the portal shows the camera as online.
+
+If the portal doesn't find the camera, check your phone isn't on mobile data or a guest network,
+then try `http://dalpr.local` on the phone. Still nothing after 5 minutes: the Wi-Fi name or
+password in Imager was probably wrong; flash the card again.
+
+To add or change the hotspot later, tap **Hotspot** next to the camera in the portal while the
+camera and your phone are both on your home Wi-Fi.
+
+**Optional bench test:** hold a printed photo of a car with a readable plate about 2-3 m in front
+of the camera, near a window so the GPS gets a fix. You should get two quick LED flashes.
+
+## 8. Install it in the car
+
+1. **Mount:** screw the suction mount (P8) into the lid, hand-tight. Stick it to the windshield
+   **behind the rear-view mirror**, inside the wiper sweep, with the hood level and pointing
+   straight ahead. Keep the lid's GPS window clear of metal brackets and stickers.
+2. **Power:** plug the car charger (P6) into the 12 V socket and run the USB-C cable (P7) along the
+   headliner and down the A-pillar trim to the device. Tuck it in so it can't snag. Zip-tie the
+   cable to the lug by the USB-C opening so a tug doesn't pull on the Pi.
+3. Start the car. One long flash means it started; three flickers every 15 seconds mean it's still
+   waiting for GPS.
+
+**Pi 5 / hardwired option:** fuse tap (P24) in an ignition-switched slot of the fuse box (radio or
+12 V socket fuse; check your car's fuse map), original fuse in the tap's lower slot and a 5 A fuse
+in the upper one, red wire of the buck converter (P23) to the tap, black to a chassis ground bolt.
+## 9. First drive
+
+Drive somewhere with parked cars, **outside ME, NH, AR and GA**: a residential street, a parking
+lot, a downtown block. A short blink once a minute means it's reading; two quick flashes is a
+plate saved. When you get home and the LED's fast
+flashing stops, the upload is done.
+
+The driver portal shows each camera's last upload and today's plates. If you set up SSH, `dalpr drives`
+shows, for each drive, how many plates were read, saved and dropped, and why (no GPS fix,
+blocked state, duplicate). To measure read rates properly and tune the camera aim, follow
+[FIELD_TEST.md](FIELD_TEST.md).
+## 10. Updates
+
+The camera updates itself: it checks this repository's releases every 30 minutes and installs a new
+version only when it's signed with the project's release key, the car is parked and online, and no
+plate was read in the last 5 minutes. A version that doesn't start is rolled back. Your settings,
+queue and camera key are never touched. Details: [UPDATES.md](UPDATES.md).
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| Pi freezes, SSH drops, or the SD card gets corrupted | **Power.** Run `vcgencmd get_throttled`: anything other than `throttled=0x0` means undervoltage or overheating. Use a 5 V 3 A supply (Pi 5: 5 A) and check the fan. |
+| Three flickers every 15 s and nothing saved | **No GPS fix.** Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
+| `drives` shows plates dropped as `no_gps_fix` | Same as above. The device won't save a plate without a fresh fix. |
+| Nothing at all is read | You may be in or within 2 km of a blocked state. `journalctl -u alpr-device` says so. |
+| "Camera busy" or the camera won't open | The service already has it. `sudo systemctl stop alpr-device` before running commands by hand. |
+| `pip install` fails partway or the model file is corrupt | A download was cut off. Re-run with `sudo /opt/alpr-device/.venv/bin/pip install --force-reinstall --no-cache-dir -r /opt/alpr-device/current/requirements.txt`. |
+| `ImportError` or a numpy error when the camera starts | The venv's own numpy clashes with the one `python3-picamera2` was built for. `sudo /opt/alpr-device/.venv/bin/pip uninstall -y numpy` so the system numpy is used. |
+| LED never lights | Check the LED's legs (long leg to the resistor, toward pin 11) with `led-test`. |
+| Plates are seen but rarely confirmed | Aim. Park 5 m behind a car and follow step 2 of [FIELD_TEST.md](FIELD_TEST.md); tilt the camera down a little. |
+| GPS fix takes many minutes every time | The module's backup battery charges while powered; after a few days unpowered it's a cold start again. If HDOP stays above 2 under open sky, the Pi's noise may be the cause; see [HARDWARE.md](HARDWARE.md#first-fix). |
+
+Still stuck? Open an issue with the output of `dalpr status`, `dalpr gps-check` and the last
+50 lines of `journalctl -u alpr-device`. Don't post your API key or your GPS position.
+
+## Appendix: set it up over SSH instead
+
+If you'd rather install by hand on plain Raspberry Pi OS Lite (64-bit), set a hostname, user, home Wi-Fi and **Enable SSH** in Imager's settings, log in with `ssh <your user>@<hostname>.local`, and follow these steps.
+
+### Install the software
 
 SSH into the Pi and run these. They install the camera and GPIO libraries, make the GPS module the
 system clock, and install this repository as a service.
@@ -193,8 +274,7 @@ rpicam-hello --list-cameras        # should list imx708
 
 More detail on each step: [HARDWARE.md, Pi setup](HARDWARE.md#pi-setup). The rest of this guide uses the `dalpr` shortcut;
 without it, `dalpr drives` is `sudo -u alpr env ALPR_HOME=/var/lib/alpr-device PYTHONPATH=/opt/alpr-device/current /opt/alpr-device/.venv/bin/python -m device drives`.
-
-## 8. Get a GPS fix
+### Get a GPS fix
 
 Take the device outside (or put it on a windowsill with a clear view of the sky) and run:
 
@@ -207,21 +287,21 @@ diagnosis. **The very first fix of a new module takes 5-15 minutes**; after that
 backup battery keeps it under a minute. The module's own LED blinks once a second once it has a fix.
 
 If it says "no data from the module", the TX and RX wires are swapped or one is loose.
+### Pair and start the service
 
-## 9. Register and start the service
-
-Create your contributor account and store its key on the device. Use the server address the
-network gives you when you sign up:
+Create a driver account in the driver portal, then pair from the terminal. The camera prints a code;
+type it in the portal under **Cameras > Pairing from the command line**:
 
 ```bash
-dalpr register --backend https://<network server address> --email you@example.com
+dalpr pair --backend https://<network server address>
 ```
 
-Then start the service, which runs at every boot from now on:
+Then start the service and the phone setup page, which run at every boot from now on:
 
 ```bash
-sudo cp /opt/alpr-device/current/deploy/alpr-device.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now alpr-device
+sudo cp /opt/alpr-device/current/deploy/alpr-device.service /opt/alpr-device/current/deploy/alpr-setup.service /etc/systemd/system/
+sudo cp /opt/alpr-device/current/deploy/5*-alpr-*.rules /etc/polkit-1/rules.d/ && sudo systemctl restart polkit
+sudo systemctl daemon-reload && sudo systemctl enable --now alpr-device alpr-setup
 journalctl -u alpr-device -f      # watch it start; Ctrl-C to stop watching
 ```
 
@@ -239,40 +319,7 @@ whichever is in range:
 ```bash
 sudo nmcli dev wifi connect "<hotspot name>" password "<password>"
 ```
-
-## 10. Install it in the car
-
-1. **Mount:** screw the suction mount (P8) into the lid, hand-tight. Stick it to the windshield
-   **behind the rear-view mirror**, inside the wiper sweep, with the hood level and pointing
-   straight ahead. Keep the lid's GPS window clear of metal brackets and stickers.
-2. **Power:** plug the car charger (P6) into the 12 V socket and run the USB-C cable (P7) along the
-   headliner and down the A-pillar trim to the device. Tuck it in so it can't snag. Zip-tie the
-   cable to the lug by the USB-C opening so a tug doesn't pull on the Pi.
-3. Start the car. One long flash means it started; three flickers every 15 seconds mean it's still
-   waiting for GPS.
-
-**Pi 5 / hardwired option:** fuse tap (P24) in an ignition-switched slot of the fuse box (radio or
-12 V socket fuse; check your car's fuse map), original fuse in the tap's lower slot and a 5 A fuse
-in the upper one, red wire of the buck converter (P23) to the tap, black to a chassis ground bolt.
-
-## 11. First drive
-
-Drive somewhere with parked cars, **outside ME, NH, AR and GA**: a residential street, a parking
-lot, a downtown block. A short blink once a minute means it's reading; two quick flashes is a
-plate saved. When you get home and the LED's fast
-flashing stops, the upload is done.
-
-Then SSH in and see how it went:
-
-```bash
-dalpr drives
-```
-
-It shows, for each drive, how many plates were read, saved and dropped, and why (no GPS fix,
-blocked state, duplicate). To measure read rates properly and tune the camera aim, follow
-[FIELD_TEST.md](FIELD_TEST.md).
-
-## 12. Turn on automatic updates
+### Turn on automatic updates
 
 ```bash
 cd ~/dalpr-device && git pull && sudo bash deploy/install-updater.sh
@@ -280,7 +327,7 @@ cd ~/dalpr-device && git pull && sudo bash deploy/install-updater.sh
 
 (This works once the project has published its signed release key in `deploy/allowed_signers`; until
 then the script says so and changes nothing, and you can update by hand: `git pull` and run the
-release-copy lines from step 7 again with the new version.)
+release-copy lines from "Install the software" above again with the new version.)
 
 From then on the device checks this repository's releases every 30 minutes and installs a new
 version only when it's signed with the project's release key, the car is parked and online, and
@@ -288,21 +335,3 @@ no plate was read in the last 5 minutes. A version that doesn't start is rolled 
 settings, queue and account key are never touched. Details: [UPDATES.md](UPDATES.md).
 
 ---
-
-## Troubleshooting
-
-| Symptom | Likely cause and fix |
-|---|---|
-| Pi freezes, SSH drops, or the SD card gets corrupted | **Power.** Run `vcgencmd get_throttled`: anything other than `throttled=0x0` means undervoltage or overheating. Use a 5 V 3 A supply (Pi 5: 5 A) and check the fan. |
-| Three flickers every 15 s and nothing saved | **No GPS fix.** Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
-| `drives` shows plates dropped as `no_gps_fix` | Same as above. The device won't save a plate without a fresh fix. |
-| Nothing at all is read | You may be in or within 2 km of a blocked state. `journalctl -u alpr-device` says so. |
-| "Camera busy" or the camera won't open | The service already has it. `sudo systemctl stop alpr-device` before running commands by hand. |
-| `pip install` fails partway or the model file is corrupt | A download was cut off. Re-run with `sudo /opt/alpr-device/.venv/bin/pip install --force-reinstall --no-cache-dir -r /opt/alpr-device/current/requirements.txt`. |
-| `ImportError` or a numpy error when the camera starts | The venv's own numpy clashes with the one `python3-picamera2` was built for. `sudo /opt/alpr-device/.venv/bin/pip uninstall -y numpy` so the system numpy is used. |
-| LED never lights | Check the LED's legs (long leg to the resistor, toward pin 11) with `led-test`. |
-| Plates are seen but rarely confirmed | Aim. Park 5 m behind a car and follow step 2 of [FIELD_TEST.md](FIELD_TEST.md); tilt the camera down a little. |
-| GPS fix takes many minutes every time | The module's backup battery charges while powered; after a few days unpowered it's a cold start again. If HDOP stays above 2 under open sky, the Pi's noise may be the cause; see [HARDWARE.md](HARDWARE.md#first-fix). |
-
-Still stuck? Open an issue with the output of `dalpr status`, `dalpr gps-check` and the last
-50 lines of `journalctl -u alpr-device`. Don't post your API key or your GPS position.

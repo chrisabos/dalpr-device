@@ -1,0 +1,5 @@
+#!/bin/sh
+# Point gpsd at the GPIO serial port for this board: /dev/ttyAMA0 on a Pi 5, /dev/serial0 on a Pi 4.
+PORT=/dev/serial0
+grep -q "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null && PORT=/dev/ttyAMA0
+grep -q "^DEVICES=\"$PORT\"" /etc/default/gpsd || sed -i "s|^DEVICES=.*|DEVICES=\"$PORT\"|" /etc/default/gpsd

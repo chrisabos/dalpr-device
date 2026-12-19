@@ -51,19 +51,26 @@ class Transport:
 class HttpTransport(Transport):
     name = "http"
 
-    def __init__(self, base_url: str, api_key: str | None, timeout: float = 15.0, opener=None):
+    def __init__(self, base_url: str, api_key, timeout: float = 15.0, opener=None):
+        """``api_key`` is the key, or a function that reads it (so a camera paired while the service
+        runs starts uploading without a restart)."""
         self.base = base_url.rstrip("/")
-        self.api_key = api_key
+        self._key = api_key
         self.timeout = timeout
         self._open = opener or urllib.request.urlopen
+
+    @property
+    def api_key(self) -> str | None:
+        return self._key() if callable(self._key) else self._key
 
     def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None,
                  raw: bytes | None = None, content_type: str = "application/json"):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", content_type)
-        if self.api_key:
-            req.add_header("X-API-Key", self.api_key)
+        key = self.api_key
+        if key:
+            req.add_header("X-API-Key", key)
         try:
             with self._open(req, timeout=timeout or self.timeout) as resp:
                 return json.loads(resp.read() or b"null")

@@ -1,0 +1,9 @@
+// Lets the setup page (alpr-setup.service, user alpr) save the phone hotspot as a Wi-Fi connection.
+// Install: sudo cp deploy/51-alpr-network.rules /etc/polkit-1/rules.d/ && sudo systemctl restart polkit
+polkit.addRule(function(action, subject) {
+    if (subject.user == "alpr" &&
+        (action.id == "org.freedesktop.NetworkManager.settings.modify.system" ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.own")) {
+        return polkit.Result.YES;
+    }
+});

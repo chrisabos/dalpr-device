@@ -1,0 +1,72 @@
+# Builds the ready-to-flash dalpr SD card image with pi-gen (Raspberry Pi OS Lite 64-bit, Bookworm),
+# and the Raspberry Pi Imager list that offers it with Imager's settings (home Wi-Fi) turned on.
+# On a published release both are attached to it; on a pull request that touches the image they
+# are kept as a build artifact for a few days.
+name: image
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      backend_url:
+        description: Server the cameras talk to
+        required: false
+  pull_request:
+    paths: ["image/**", "deploy/**", "tools/make_imager_json.py", ".github/workflows/image.yml"]
+permissions:
+  contents: write   # attach the image to the release
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm   # native arm64: no emulation, so the build takes minutes, not hours
+    timeout-minutes: 180
+    env:
+      PI_GEN_REF: ed270be6b116314973d34ba01715c8e7a700a24e   # pi-gen bookworm-arm64
+      BACKEND_URL: ${{ inputs.backend_url || vars.DALPR_BACKEND_URL || 'https://50-116-37-244.ip.linodeusercontent.com' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Prepare pi-gen with the dalpr stage
+        run: |
+          set -euo pipefail
+          VER=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' device/__init__.py)
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          git clone --quiet https://github.com/RPi-Distro/pi-gen.git pi-gen
+          git -C pi-gen checkout --quiet "$PI_GEN_REF"
+          cp -r image/stage-dalpr pi-gen/
+          touch pi-gen/stage2/SKIP_IMAGES          # only the dalpr image, not plain Lite too
+          # The same reproducible tar a signed release carries (tools/make_release.py).
+          python tools/make_release.py --rebuild-only --out dist
+          FILES=pi-gen/stage-dalpr/00-dalpr/files
+          cp "dist/alpr-device-$VER.tar" "$FILES/alpr-device.tar"
+          echo "$VER" > "$FILES/version"
+          echo "$BACKEND_URL" > "$FILES/backend_url"
+          PASS=$(openssl rand -base64 24)
+          echo "::add-mask::$PASS"
+          sed -e "s/@VERSION@/$VER/" -e "s|@PASSWORD@|$PASS|" image/config.template > pi-gen/config
+      - name: Build the image
+        run: cd pi-gen && sudo ./build-docker.sh
+      - name: Name it and write the Imager list
+        run: |
+          set -euo pipefail
+          mkdir out
+          IMG=$(ls pi-gen/deploy/*.img.xz | head -1)
+          cp "$IMG" "out/dalpr-$VER.img.xz"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v$VER/dalpr-$VER.img.xz"
+          python tools/make_imager_json.py "out/dalpr-$VER.img.xz" --url "$URL" --version "$VER" > out/dalpr-imager.json
+          (cd out && sha256sum dalpr-$VER.img.xz > dalpr-$VER.img.xz.sha256)
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dalpr-image
+          path: out/
+          retention-days: ${{ github.event_name == 'release' && 30 || 5 }}
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/* --clobber

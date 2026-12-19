@@ -1,0 +1,10 @@
+[Unit]
+Description=Pick the GPS serial port for this Raspberry Pi
+Before=gpsd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dalpr-gps-port
+
+[Install]
+WantedBy=multi-user.target
