@@ -2,18 +2,19 @@ import pytest
 
 from device.geofence import Geofence, state_at
 
-FENCE = Geofence(["ME", "NH", "AR", "GA"], border_buffer_m=2000)
+FENCE = Geofence(["ME", "NH", "AR"], border_buffer_m=2000)
 
 
 @pytest.mark.parametrize("lat,lon,state", [
-    (30.2672, -97.7431, "TX"), (42.3601, -71.0589, "MA"), (34.0522, -118.2437, "CA"), (39.7392, -104.9903, "CO")])
+    (30.2672, -97.7431, "TX"), (42.3601, -71.0589, "MA"), (34.0522, -118.2437, "CA"), (39.7392, -104.9903, "CO"),
+    (33.7490, -84.3880, "GA"), (33.5124, -82.0807, "GA")])  # Atlanta, Grovetown
 def test_allowed_states(lat, lon, state):
     d = FENCE.check(lat, lon)
     assert d.allowed and d.state == state
 
 
 @pytest.mark.parametrize("lat,lon,state", [
-    (43.6591, -70.2568, "ME"), (43.2081, -71.5376, "NH"), (34.7465, -92.2896, "AR"), (33.7490, -84.3880, "GA")])
+    (43.6591, -70.2568, "ME"), (43.2081, -71.5376, "NH"), (34.7465, -92.2896, "AR")])
 def test_blocked_states(lat, lon, state):
     d = FENCE.check(lat, lon)
     assert not d.allowed and d.state == state and state in d.reason

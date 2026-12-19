@@ -180,7 +180,7 @@ of the camera, near a window so the GPS gets a fix. You should get two quick LED
 in the upper one, red wire of the buck converter (P23) to the tap, black to a chassis ground bolt.
 ## 9. First drive
 
-Drive somewhere with parked cars, **outside ME, NH, AR and GA**: a residential street, a parking
+Drive somewhere with parked cars, **outside ME, NH and AR**: a residential street, a parking
 lot, a downtown block. A short blink once a minute means it's reading; two quick flashes is a
 plate saved. When you get home and the LED's fast
 flashing stops, the upload is done.
@@ -306,7 +306,7 @@ journalctl -u alpr-device -f      # watch it start; Ctrl-C to stop watching
 ```
 
 You should see one long LED flash as it starts. If you're in a state where collection is off (ME,
-NH, AR, GA), it starts and then reads nothing; that's expected.
+NH, AR), it starts and then reads nothing; that's expected.
 
 **Optional bench test:** hold a printed photo of a car with a readable plate about 2-3 m in front
 of the camera. You should get two quick LED flashes. (Stop the service first with

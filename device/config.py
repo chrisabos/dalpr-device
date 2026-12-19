@@ -15,7 +15,7 @@ DEFAULT_HOME = Path(os.environ.get("ALPR_HOME", Path.home() / ".alpr-device"))
 
 # States where this product does not collect at all. The device refuses to record
 # there; the backend should carry the same list in its jurisdiction rules file.
-DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR", "GA"]
+DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR"]
 
 
 @dataclass
