@@ -44,8 +44,8 @@ class GpioSense:
             raise ValueError("power_sense_on_level must be 'low' or 'high'")
         self.pin, self.on_level = pin, on_level
         if button is None:
-            if workdir:
-                os.environ.setdefault("LG_WD", workdir)
+            from .led import ensure_lgpio_workdir
+            ensure_lgpio_workdir(workdir)  # lgpio needs a writable LG_WD, also when run by hand
             from gpiozero import Button
             # Pull towards the "off" level, so a broken wire reads as parked, never as driving.
             button = Button(pin, pull_up=(on_level == "low"))
