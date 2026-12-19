@@ -233,3 +233,68 @@ def test_heartbeat_can_be_turned_off(monkeypatch):
     assert fake.blinks == []
     monkeypatch.setenv("ALPR_LED_HEARTBEAT_S", "0")
     assert Config.load("/nonexistent.json").led_heartbeat_s == 0
+
+
+# --- RGB status light ---
+
+class FakeRgb(FakeLed):
+    pass
+
+
+def rgb_led(**kw):
+    fake = FakeRgb()
+    return GpioLed((22, 17, 23), led=fake, rgb=True, **kw), fake
+
+
+def test_rgb_patterns_have_their_colours():
+    from device.led import CYAN, GREEN, RED, WHITE, YELLOW
+    led, fake = rgb_led()
+    led.hello(); led.confirmed(); led.dropped(); led.no_gps(clock=lambda: 1e6)
+    colours = [b["on_color"] for b in fake.blinks]
+    assert colours == [WHITE, GREEN, RED, YELLOW]
+    assert all(b["off_color"] == (0, 0, 0) and b["fade_in_time"] == 0 for b in fake.blinks)
+    led.uploading(True)
+    assert fake.blinks[-1]["on_color"] == CYAN and fake.blinks[-1]["n"] is None
+
+
+def test_rgb_pairing_is_blue_and_paired_is_green():
+    from device.led import BLUE, GREEN
+    led, fake = rgb_led()
+    led.waiting_to_pair(True)
+    assert fake.blinks[-1]["on_color"] == BLUE and fake.blinks[-1]["n"] is None
+    led.paired()
+    assert fake.blinks[-1]["on_color"] == GREEN and fake.blinks[-1]["n"] == 3
+
+
+def test_rgb_keeps_the_single_led_timings():
+    single, sfake = GpioLed(17, led=FakeLed()), None
+    sfake = single._led
+    led, fake = rgb_led()
+    for l in (single, led):
+        l.hello(); l.confirmed(); l.dropped()
+    strip = lambda b: (b["on_time"], b["off_time"], b["n"])
+    assert [strip(b) for b in fake.blinks] == [strip(b) for b in sfake.blinks]
+    assert "on_color" not in sfake.blinks[0]
+
+
+def test_rgb_brightness_dims_every_colour():
+    led, fake = rgb_led(brightness=0.25)
+    led.hello()
+    assert fake.blinks[0]["on_color"] == (0.25, 0.25, 0.25)
+
+
+def test_rgb_is_the_default_config_and_pins_come_from_env(monkeypatch):
+    cfg = Config.load("/nonexistent.json")
+    assert cfg.led_type == "rgb" and cfg.led_rgb_pins == [22, 17, 23] and cfg.led_rgb_pins[1] == cfg.led_pin
+    monkeypatch.setenv("ALPR_LED_RGB_PINS", "5,6,13")
+    monkeypatch.setenv("ALPR_LED_TYPE", "single")
+    cfg = Config.load("/nonexistent.json")
+    assert cfg.led_rgb_pins == [5, 6, 13] and cfg.led_type == "single"
+
+
+def test_open_led_types_fall_back_quietly():
+    assert isinstance(open_led(17, led_type="none"), NullLed)
+    assert isinstance(open_led(-1, led_type="rgb"), NullLed)
+    assert isinstance(open_led(17, led_type="rgb", rgb_pins=[1, 2]), NullLed)
+    led = open_led(17, led_type="rgb")  # no GPIO here: NullLed, never raises
+    led.hello(); led.close()

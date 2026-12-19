@@ -182,18 +182,22 @@ To also upload through a phone hotspot, add it as a second WiFi network:
 whichever is in range, and the device uploads whenever `/health` answers.
 
 
-## Status LED
+## Status light
 
-An LED on GPIO17 shows what the device is doing:
+One RGB LED, in a 5 mm hole in the rear wall of the box (the side facing the driver), shows what
+the device is doing. Colour says what kind of news it is; the blink pattern says which. The
+patterns are the same as on the single LED older builds used, so a one-colour LED still works.
 
 | Pattern | Meaning |
 |---|---|
-| one 1 s flash | `run` started |
-| one short (0.3 s) blink every minute | **all good**: frames coming from the camera, a fresh and precise GPS fix, outside every blocked state, plates being read. Skipped while uploading |
-| two quick flashes | a plate was confirmed **and saved** to the upload queue |
-| one long (0.8 s) flash | a plate was confirmed but **not saved**; `python -m device drives` says why |
-| three short flickers every 15 s | no usable GPS fix, so plates are **not being read**; run `gps-check` |
-| fast steady flashing (about 6 a second) | data is **uploading**. When it stops, everything that could be sent has gone, so it's safe to switch the car off |
+| one 1 s white flash | `run` started |
+| slow steady blue blinking (1 s on, 1 s off) | **not paired yet** (add the camera from the driver portal) |
+| three long green blinks | just paired |
+| one short (0.3 s) green blink every minute | **all good**: frames coming from the camera, a fresh and precise GPS fix, outside every blocked state, plates being read. Skipped while uploading |
+| two quick green flashes | a plate was confirmed **and saved** to the upload queue |
+| one long (0.8 s) red flash | a plate was confirmed but **not saved**; `python -m device drives` says why |
+| three short yellow flickers every 15 s | no usable GPS fix, so plates are **not being read**; run `gps-check` |
+| fast steady cyan flashing (about 6 a second) | data is **uploading**. When it stops, everything that could be sent has gone, so it's safe to switch the car off |
 | no heartbeat, no flickers | inside (or within 2 km of) a blocked state: not reading, on purpose. If the device is somewhere else, check the service (`systemctl status alpr-device`) |
 
 Uploads go over WiFi (home, or a phone hotspot) whenever the backend answers, every 30 s and once more
@@ -206,16 +210,40 @@ Plates are only read when a confirmed plate could be saved: a fresh GPS fix with
 outside every blocked state and its 2 km border buffer. Without a fix the device can't tell
 whether it is in a blocked state, so it doesn't read at all.
 
-| Part | Pi pin (physical) |
-|---|---|
-| GPIO17 → 330 Ω resistor → LED long leg (+) | **11** |
-| LED short leg (−) | **9** (GND) |
+Use a **5 mm diffused, common-cathode** RGB LED (legs, longest second from the left: red, common,
+green, blue). Each colour leg gets its own resistor:
 
-Pins 9 and 11 sit side by side on the inner row, clear of the GPS on 4, 6, 8 and 10. Any
-220-470 Ω resistor works; without one the LED can burn out the pin. Check it with
-`cd /opt/alpr-device/current && sudo -u alpr /opt/alpr-device/.venv/bin/python -m device led-test`. Another pin: set `led_pin` (a BCM number) in
-the config or `ALPR_LED_PIN`; `-1` turns the LED off. The `alpr` user needs the `gpio` group
-(`sudo usermod -aG gpio alpr`); the service unit already adds it.
+| LED leg | Resistor | Pi pin (physical) | GPIO (BCM) |
+|---|---|---|---|
+| red | 220 Ω | **15** | GPIO22 |
+| green | 100 Ω | **11** | GPIO17 |
+| blue | 100 Ω | **16** | GPIO23 |
+| common (longest) | none | **9** (GND) | |
+
+These pins are clear of the GPS on 4, 6, 8 and 10, of I2C (3, 5) used by UPS HATs, and of
+GPIO27 (pin 13), which the ignition-sense option uses. Green and blue LEDs need about 3 V, so
+they get 100 Ω to come out about as bright as red on 220 Ω, and every pin stays well under 16 mA.
+Without a resistor the LED can burn out the pin.
+
+Check it with `dalpr led-test --colors`: red, green, blue and white in turn, each named as it
+lights. A missing colour is a loose leg; swapped colours mean swapped wires (move them, or set
+`led_rgb_pins`). Settings (config file, or `ALPR_` plus the name in capitals):
+
+| Setting | Default | |
+|---|---|---|
+| `led_type` | `rgb` | `rgb`, `single` (one plain LED on `led_pin`) or `none` |
+| `led_rgb_pins` | `[22, 17, 23]` | BCM numbers for red, green, blue |
+| `led_common_anode` | `false` | `true` for a common-anode LED: its common leg goes to 3.3 V (pin 1) |
+| `led_brightness` | `1.0` | 0.05-1, dims every colour, for night driving |
+| `led_pin` | `17` | the single LED's pin; `-1` turns the light off whatever the type |
+
+**Older builds with one plain LED** (330 Ω from pin 11 to the LED's long leg, short leg to pin 9)
+keep working without changes: GPIO17 is the RGB LED's green leg, so the single LED still shows the
+start-up flash, the heartbeat, saved plates, the no-GPS flickers and uploading. Only the red
+"not saved" flash and the blue "not paired" blinking are missing; set `led_type` to `single` to get
+every pattern on the one LED.
+
+The `alpr` user needs the `gpio` group (`sudo usermod -aG gpio alpr`); the service unit already adds it.
 
 ## GPS module (GY-GPS6MV2)
 

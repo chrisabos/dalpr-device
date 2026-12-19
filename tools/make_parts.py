@@ -94,7 +94,7 @@ def parts_md(rows):
         "| Part | Where it goes |\n|---|---|\n"
         "| Pi, fan, camera | Inside the printed box; the camera looks out through the hood |\n"
         "| GPS module + antenna (P4) | Clamped under the lid by two printed brackets; the antenna looks up through a window |\n"
-        "| LED + resistor (P13) | GPIO pin 11 and GND pin 9, on wires long enough to put the LED where you can see it from the driver's seat |\n"
+        "| RGB LED + resistors (P13) | Pushed into the hole in the box's rear wall, which faces the driver; wired to GPIO pins 15 (red), 11 (green), 16 (blue) and GND pin 9 |\n"
         "| Car charger + cable (P6, P7) | In the 12 V socket, cable up the A-pillar to the Pi's USB-C |\n"
         "| Suction mount (P8) | Windshield, behind the rear-view mirror; screws into the nut (P11) in the lid |\n"
     )

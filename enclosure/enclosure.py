@@ -136,6 +136,9 @@ P = dict(
     sd_notch=(10.5, 5.5),        # finger scoop under the microSD slot: radius, centre outside the wall
                                  # (reaches ~2.6 mm under the card's end, ~18 mm wide at the wall)
     slot_w=2.0,
+    led_hole=5.2,                # status light: hole in the rear wall (faces the driver) for a 5 mm RGB LED,
+                                 # pushed in from inside until its rim stops on the wall (0 = no hole)
+    led_xz=None,                 # (x, z) of the LED hole; None = above the USB-C opening, half way to the lid lip
 
     # --- GPS pod on the lid (GY-GPS6MV2 + ceramic patch antenna) ---
     gps="inside",                # inside = GY-GPS6MV2 + antenna under the lid, sky window in the lid;
@@ -363,6 +366,10 @@ class G:
         if self.gps_in:    # nut boss under the lid clear of the GPS pockets
             default_nut = (self.ix / 2, min(self.iy / 2, self.gps_y0 - p["nut_boss_d"] / 2 - 1.0))
         self.nut_pos = p["nut_pos"] or default_nut
+        # status light: straight above the USB-C power opening (clear of the rear vents, the rear-left
+        # lid screw column and the Pi's rear connectors), half way up to the lid's lip
+        usbc_top = self.pcb_top + 1.6 + p["usbc_cut"][1] / 2
+        self.led_x, self.led_z = p["led_xz"] or (self.pi_x0 + p["usbc_x"], (usbc_top + self.ztop - p["lip_h"]) / 2)
 
 
 def boss_footprint(g, bx, by, br, c, z0, h):
@@ -461,6 +468,9 @@ def make_tub(g):
     # rear wall: USB-C power
     uw, uh = p["usbc_cut"]
     cuts.append(slot_xz(usbc_x, -w - 1, g.pcb_top + 1.6, uw, uh, w + 2, r=2.5))
+    # rear wall: status LED (5 mm). Small enough to bridge without support.
+    if p["led_hole"] > 0:
+        cuts.append(cyl(g.led_x, -w - 1, g.led_z, p["led_hole"], w + 2, axis=(0, 1, 0)))
     # right wall: one USB-A (USB GPS puck only)
     if usb_gps:
         aw, ah = p["usb_a_cut"]
@@ -797,6 +807,11 @@ def make_ghosts(g):
         gh["gps_board"] = box(g.pod_cx0 + f, cy - bw / 2, zt, bl, bw, 1.6)
         gh["gps_parts"] = box(g.pod_cx0 + f + 6, cy - bw / 2 + 2, zt + 1.6, bl - 8, bw - 4, bh - 1.6)
         gh["gps_antenna"] = box(g.pod_rib_x + p["gps_rib"] + f, cy - aw / 2, zt, al, aw, ah)
+    if p["led_hole"] > 0:   # 5 mm LED from inside: body in the hole, rim on the wall, legs + resistors behind
+        lx, lz = g.led_x, g.led_z
+        gh["status_led"] = fuse(cyl(lx, -g.w, lz, 4.9, g.w + 1.0, axis=(0, 1, 0)),
+                                cyl(lx, 0.05, lz, 5.8, 1.0, axis=(0, 1, 0)),
+                                box(lx - 2.5, 1.05, lz - 1.5, 5.0, 14.0, 3.0))
     nx, ny = g.nut_pos
     gh["nut_1_4_20"] = hexprism(nx, ny, g.ztop + P["lid_t"] - P["nut_ceiling"] - 5.56 - 0.05, 11.11, 5.56)
     return gh

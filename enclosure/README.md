@@ -1,6 +1,6 @@
 # ALPR device enclosure (3D-printable)
 
-A case for the dash ALPR MVP: **Raspberry Pi 5 + Active Cooler** and **Camera Module 3 (standard lens)**, with space for the optional RTC battery. It hangs from the **1/4"-20 windshield suction mount** by a captive nut in the lid. The **GY-GPS6MV2 GPS module and its patch antenna are inside**, clamped under the lid by two small printed brackets: the antenna faces up through a 20 mm square window in the lid, and four wires run from the module to the Pi's GPIO pins. The 12/24 V to 5 V buck converter stays outside the box.
+A case for the dash ALPR MVP: **Raspberry Pi 5 + Active Cooler** and **Camera Module 3 (standard lens)**, with space for the optional RTC battery. It hangs from the **1/4"-20 windshield suction mount** by a captive nut in the lid. The **GY-GPS6MV2 GPS module and its patch antenna are inside**, clamped under the lid by two small printed brackets: the antenna faces up through a 20 mm square window in the lid, and four wires run from the module to the Pi's GPIO pins. A **5 mm RGB status LED** sits in a hole in the rear wall, the side that faces the driver. The 12/24 V to 5 V buck converter stays outside the box.
 
 **Still using a VK-162 USB GPS puck?** Rebuild with `--set gps="'usb'"`: that gives a lid with no GPS pockets or window and puts the USB-A opening and zip-tie lug back in the tub's right wall. (`--set gps="'pod'"` puts the module in a cover on top of the lid instead, and prints an extra `stl/gps_pod.stl`.)
 
@@ -28,6 +28,8 @@ The assembled MVP box is 96 x 77 x 38 mm (5 mm taller than before, to make room 
 - **Lid:** two shallow pockets underneath that locate the GPS board and the antenna (3 mm walls), four screw bosses for the GPS brackets, a 1 mm relief for the solder joints on the board's back, a 20 mm square window above the antenna, and the 1/4"-20 nut moves about 9 mm toward the back so its boss clears the pockets. The vent slots are a little shorter at the front.
 - **Tub:** the right wall is closed (no USB-A opening or zip-tie lug, since nothing plugs in there now), and there's a **finger notch under the microSD slot** on the left: the wall and floor edge are scooped away from the bottom up to the slot, so a fingertip or nail can get under the card's end to pull it out. The notch is 18 mm wide and reaches about 2.5 mm under the card; adjust it with `sd_notch`.
 - The hood is unchanged.
+
+**Status light (Dec 2026):** the tub's rear wall has a 5.2 mm round hole for a 5 mm RGB LED, centred over the USB-C opening and half way between its top and the lid. That's the side you see from the driver's seat. Change it with `led_hole` (0 = no hole) and `led_xz`. **Already printed your tub?** You don't need to reprint it: drill a 5 mm hole in the rear wall, centred over the USB-C opening, 24 mm up from the bottom of the box on the `pi4` tub (23 mm on `mvp`; about 10 mm above the top edge of the USB-C opening).
 
 ## Print settings
 
@@ -57,6 +59,7 @@ Print orientation is already set in the STLs, so just drop them on the bed. Ever
 | 1 | 1/4"-20 hex nut (7/16" across flats) | Captive in the lid, for the suction mount or the visor clip |
 | 1 | 1/4"-20 x 1/2" flat-head (countersunk) screw | Visor clip only. Not in the metric screw kit: any hardware store has it |
 | 4 | Female-to-female jumper wires, ~20 cm | GY-GPS6MV2 to the Pi's GPIO pins. Cut one end off and solder it to the module (see below) |
+| 1 | 5 mm RGB LED (diffused) with its 3 resistors and 4 jumper wires | Status light, pushed into the hole in the rear wall from inside. Wiring is in the device's [BUILD.md](../docs/BUILD.md#5-prepare-the-status-light) |
 | 1-2 | Small zip ties (4 mm or narrower) | Strain relief for the USB-C power cable (and a USB GPS cable, if you use one) |
 | - | Double-sided foam tape (optional) | Only if you fit the optional RTC battery: it goes on the left inner wall |
 
@@ -72,12 +75,13 @@ An M2/M2.5/M3 screw assortment kit covers all of the small screws.
    - Plug the antenna's cable into the module's u.FL socket (press straight down until it clicks).
    - Turn the lid upside down. Put the antenna in the pocket under the window **ceramic face down** (the silver square showing through the window), cable up. Lay the **antenna bracket** (the plain ring) over its back with the notch toward the board pocket, so the cable comes out through the middle and the notch, and drive in its 2 M2.5 x 8 screws. Snug is enough: the antenna's foam pad takes up the pressure.
    - Put the module in the other pocket with its **flat back against the lid**, wire end toward the left wall (the solder joints sit in the small relief). Lay the **board bracket** over it, posts toward the board so they press on its 4 corners, with the wires coming out through the notch at the left end, and drive in its 2 M2.5 x 8 screws.
-5. **Lid:** plug the 4 GPS wires onto the Pi's GPIO pins (VCC to pin 4, GND to pin 6, module TX to pin 10, module RX to pin 8). Fit the lid (the lip locates it) and drive in the 4 M3 countersunk screws. Don't over-tighten, because they thread into the plastic.
-6. **Hood:** screw the hood onto the front with the 2 M2.5 screws.
-7. **Cables:** USB-C power goes in the back. Zip-tie it to the lug under its opening so a tug on the cable doesn't pull on the Pi's connector. (A USB GPS puck, if you use one instead, goes in the lower USB-A port of the rear stack on the right side, with its own lug.)
-8. **Mount:** thread the suction mount into the lid, hand-tight. Any screw length from 5 to 12 mm works. Only 1.6 mm of plastic sits above the nut, so even a short camera screw gets full thread engagement, and a long one just pokes into the empty space above the cooler. Put the mount behind the rear-view mirror with the hood level and looking straight ahead, inside the wiper sweep. Keep metal away from the window above the antenna (some mirrors have a metal bracket or a sensor housing), and don't cover the window with a sticker or tape.
+5. **Status light:** push the RGB LED into the 5.2 mm hole in the rear wall (above the USB-C opening) from the inside, until its rim stops against the wall. It's a snug fit; if it's loose, add a drop of hot glue or CA behind the rim. Plug its 4 wires onto the GPIO pins: red to pin 15, green to pin 11, blue to pin 16, the common (longest) leg to pin 9. The wires run over the Pi to the header at the front; keep them off the fan.
+6. **Lid:** plug the 4 GPS wires onto the Pi's GPIO pins (VCC to pin 4, GND to pin 6, module TX to pin 10, module RX to pin 8). Fit the lid (the lip locates it) and drive in the 4 M3 countersunk screws. Don't over-tighten, because they thread into the plastic.
+7. **Hood:** screw the hood onto the front with the 2 M2.5 screws.
+8. **Cables:** USB-C power goes in the back. Zip-tie it to the lug under its opening so a tug on the cable doesn't pull on the Pi's connector. (A USB GPS puck, if you use one instead, goes in the lower USB-A port of the rear stack on the right side, with its own lug.)
+9. **Mount:** thread the suction mount into the lid, hand-tight. Any screw length from 5 to 12 mm works. Only 1.6 mm of plastic sits above the nut, so even a short camera screw gets full thread engagement, and a long one just pokes into the empty space above the cooler. Put the mount behind the rear-view mirror with the hood level and looking straight ahead, inside the wiper sweep. Keep metal away from the window above the antenna (some mirrors have a metal bracket or a sensor housing), and don't cover the window with a sticker or tape.
 
-Openings: USB-C power at the back and microSD on the left, with a finger notch below it so you can swap the card without opening the box. The right wall is closed. The micro-HDMI ports, Ethernet and the USB ports are covered. Air comes in through the floor slots, rises past the Pi and cooler, and leaves through the lid and upper side slots.
+Openings: USB-C power and the status LED at the back and microSD on the left, with a finger notch below it so you can swap the card without opening the box. The right wall is closed. The micro-HDMI ports, Ethernet and the USB ports are covered. Air comes in through the floor slots, rises past the Pi and cooler, and leaves through the lid and upper side slots.
 
 ## Visor mount
 
@@ -102,7 +106,7 @@ The Pi 4 Model B has the same 85 x 56 mm board and the same four mounting holes 
 | Right edge, rear to front | USB, USB, Ethernet | **Ethernet, USB 2.0, USB 3.0** |
 | USB GPS opening (right wall, only with `gps="'usb'"`) | lower port of the rear USB stack | **lower port of the middle (USB 2.0) stack**, 20 mm further forward. The zip-tie lug moves with it |
 | GPS module inside the lid | same pockets and window | same. If your fan is wired to pins 4 and 6, use pin 2 (5 V) and pin 14 (GND) for the GPS |
-| Rear edge | USB-C, 2 x micro-HDMI | USB-C, 2 x micro-HDMI, **3.5 mm audio jack**. Its barrel sticks out past the board edge, so the rear wall has a round 7.5 mm relief for it |
+| Rear edge | USB-C, 2 x micro-HDMI (status LED hole above the USB-C) | USB-C, 2 x micro-HDMI, **3.5 mm audio jack**. Its barrel sticks out past the board edge, so the rear wall has a round 7.5 mm relief for it |
 | Camera cable | 300 mm 22-to-15-pin (bought separately) | **the 15-pin cable that comes with the camera**. Nothing extra to buy |
 | Cooling | Active Cooler, 9 mm tall | your own heatsink + fan, set by `cooler_h` |
 | Box | 96 x 77 x 38 mm | 96 x 77 x 40 mm (with the default `cooler_h=20`; the GPS parts fit without making it taller) |

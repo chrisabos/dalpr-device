@@ -15,7 +15,7 @@ Contents:
 2. [Print the case](#2-print-the-case)
 3. [Flash the microSD card](#3-flash-the-microsd-card)
 4. [Prepare the GPS module](#4-prepare-the-gps-module)
-5. [Prepare the status LED](#5-prepare-the-status-led)
+5. [Prepare the status light](#5-prepare-the-status-light)
 6. [Assemble](#6-assemble)
 7. [Add the camera from your phone](#7-add-the-camera-from-your-phone)
 8. [Install it in the car](#8-install-it-in-the-car)
@@ -99,15 +99,27 @@ The GPS module (P4) gives every sighting its position and its time. Its pins are
 
 Soldered wires are the point here. Push-on header wires shake loose in a car; on our first test
 drive a loose GPS wire meant the device read plates for an hour and saved none of them.
-## 5. Prepare the status LED
+## 5. Prepare the status light
 
-The LED (from P13) tells you the device is working without looking at a screen.
+One RGB LED (P13) tells you what the device is doing by its colour, without looking at a screen:
+green means all good, yellow means waiting for GPS, cyan means uploading, blue means waiting to be
+paired, and red means a plate couldn't be saved. Use a **5 mm diffused, common-cathode** RGB LED.
+It has four legs; the **longest one is the common (−) leg**. Looking at the LED with its legs
+down and the longest leg second from the left, the legs are **red, common, green, blue**.
 
-1. Solder a 330 Ω resistor (anything from 220 to 470 Ω works) to the LED's **long leg** (+).
-2. Solder a jumper wire to the free end of the resistor, and another to the LED's **short leg** (−).
-3. Cover the joints with heat-shrink (T2) so they can't touch anything.
+1. Solder a resistor to each colour leg: **220 Ω on red**, **100 Ω on green** and **100 Ω on blue**
+   (green and blue need more voltage, so they get the smaller resistor to match red's brightness).
+2. Solder a jumper wire to the free end of each resistor, and one to the common leg: 4 wires.
+   Use a different colour for each, or label them.
+3. Cover every joint with heat-shrink (T2) so the legs can't touch each other.
 
-Never connect an LED to a Pi pin without the resistor: it can burn out the pin.
+Never connect an LED to a Pi pin without its resistor: it can burn out the pin. A **common-anode**
+LED works too: its common leg goes to 3.3 V (pin 1) instead of GND, and you set
+`led_common_anode` to true (see [HARDWARE.md](HARDWARE.md#status-light)).
+
+**Older build with one plain LED?** It keeps working: the green leg's pin (11) is the one the
+single LED used, so it still shows the green, white, yellow and cyan patterns. To get all of them
+back on one colour, set `led_type` to `single`.
 ## 6. Assemble
 
 Follow the [assembly steps in the enclosure guide](../enclosure/README.md#assembly) (and its
@@ -130,13 +142,19 @@ Follow the [assembly steps in the enclosure guide](../enclosure/README.md#assemb
    | GPS GND | **6** (GND) |
    | GPS TX | **10** (the Pi's RX) |
    | GPS RX | **8** (the Pi's TX) |
-   | LED resistor end (+) | **11** (GPIO17) |
-   | LED short leg (−) | **9** (GND) |
+   | LED red (through 220 Ω) | **15** (GPIO22) |
+   | LED green (through 100 Ω) | **11** (GPIO17) |
+   | LED blue (through 100 Ω) | **16** (GPIO23) |
+   | LED common (longest leg) | **9** (GND) |
 
    TX goes to RX and RX to TX. If your fan is already plugged into pins 4 and 6, power the GPS
    from pin 2 (5 V) and pin 14 (GND) instead.
-7. **Lid:** fit it and drive in 4x M3x8 countersunk screws. Don't over-tighten; they thread into plastic.
-8. **Hood:** 2x M2.5x8 screws through the front wall.
+7. **Status light:** push the LED into the round hole in the **rear wall** (above the USB-C
+   opening) from the inside, until its rim stops against the wall. It's a snug fit; add a drop of
+   hot glue or CA behind the rim if it's loose. The rear wall faces you when the box is on the
+   windshield, so the light is in view from the driver's seat.
+8. **Lid:** fit it and drive in 4x M3x8 countersunk screws. Don't over-tighten; they thread into plastic.
+9. **Hood:** 2x M2.5x8 screws through the front wall.
 
 ![GPS module and antenna under the lid](../enclosure/renders/gps_inside.png)
 ## 7. Add the camera from your phone
@@ -144,15 +162,15 @@ Follow the [assembly steps in the enclosure guide](../enclosure/README.md#assemb
 Do this at home, on your desk, before anything goes in the car.
 
 1. Put the card in the Pi and plug the Pi into a proper USB-C supply (B1) within reach of your home
-   Wi-Fi. After one long flash, the LED **blinks slowly (1 s on, 1 s off)**: the camera is online
-   and waiting to be paired. The first boot takes 2-3 minutes.
+   Wi-Fi. After one long white flash, the LED **blinks blue slowly (1 s on, 1 s off)**: the camera
+   is online and waiting to be paired. The first boot takes 2-3 minutes.
 2. On your phone, **connected to the same home Wi-Fi**, open the driver portal, go to **Cameras**
    and tap **Add camera**. It shows an 8-character code and an **Open camera setup** button for the
    camera it found on your Wi-Fi.
 3. Tap **Open camera setup**. On the camera's page, type the code, give the camera a name, and if
    you want it to upload on the road, add your **phone's hotspot** name and password. Tap
    **Pair camera**.
-4. The LED gives **three long blinks**, and the portal shows the camera as online.
+4. The LED gives **three long green blinks**, and the portal shows the camera as online.
 
 If the portal doesn't find the camera, check your phone isn't on mobile data or a guest network,
 then try `http://dalpr.local` on the phone. Still nothing after 5 minutes: the Wi-Fi name or
@@ -162,7 +180,7 @@ To add or change the hotspot later, tap **Hotspot** next to the camera in the po
 camera and your phone are both on your home Wi-Fi.
 
 **Optional bench test:** hold a printed photo of a car with a readable plate about 2-3 m in front
-of the camera, near a window so the GPS gets a fix. You should get two quick LED flashes.
+of the camera, near a window so the GPS gets a fix. You should get two quick green flashes.
 
 ## 8. Install it in the car
 
@@ -172,8 +190,8 @@ of the camera, near a window so the GPS gets a fix. You should get two quick LED
 2. **Power:** plug the car charger (P6) into the 12 V socket and run the USB-C cable (P7) along the
    headliner and down the A-pillar trim to the device. Tuck it in so it can't snag. Zip-tie the
    cable to the lug by the USB-C opening so a tug doesn't pull on the Pi.
-3. Start the car. One long flash means it started; three flickers every 15 seconds mean it's still
-   waiting for GPS.
+3. Start the car. One long white flash means it started; three yellow flickers every 15 seconds
+   mean it's still waiting for GPS.
 
 **Pi 5 / hardwired option:** fuse tap (P24) in an ignition-switched slot of the fuse box (radio or
 12 V socket fuse; check your car's fuse map), original fuse in the tap's lower slot and a 5 A fuse
@@ -181,9 +199,9 @@ in the upper one, red wire of the buck converter (P23) to the tap, black to a ch
 ## 9. First drive
 
 Drive somewhere with parked cars, **outside ME, NH and AR**: a residential street, a parking
-lot, a downtown block. A short blink once a minute means it's reading; two quick flashes is a
-plate saved. When you get home and the LED's fast
-flashing stops, the upload is done.
+lot, a downtown block. A short green blink once a minute means it's reading; two quick green
+flashes is a plate saved, and a long red flash is a plate it couldn't save. When you get home and
+the LED's fast cyan flashing stops, the upload is done.
 
 The driver portal shows each camera's last upload and today's plates. If you set up SSH, `dalpr drives`
 shows, for each drive, how many plates were read, saved and dropped, and why (no GPS fix,
@@ -203,13 +221,14 @@ queue and camera key are never touched. Details: [UPDATES.md](UPDATES.md).
 | Symptom | Likely cause and fix |
 |---|---|
 | Pi freezes, SSH drops, or the SD card gets corrupted | **Power.** Run `vcgencmd get_throttled`: anything other than `throttled=0x0` means undervoltage or overheating. Use a 5 V 3 A supply (Pi 5: 5 A) and check the fan. |
-| Three flickers every 15 s and nothing saved | **No GPS fix.** Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
+| Three yellow flickers every 15 s and nothing saved | **No GPS fix.** Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
 | `drives` shows plates dropped as `no_gps_fix` | Same as above. The device won't save a plate without a fresh fix. |
 | Nothing at all is read | You may be in or within 2 km of a blocked state. `journalctl -u alpr-device` says so. |
 | "Camera busy" or the camera won't open | The service already has it. `sudo systemctl stop alpr-device` before running commands by hand. |
 | `pip install` fails partway or the model file is corrupt | A download was cut off. Re-run with `sudo /opt/alpr-device/.venv/bin/pip install --force-reinstall --no-cache-dir -r /opt/alpr-device/current/requirements.txt`. |
 | `ImportError` or a numpy error when the camera starts | The venv's own numpy clashes with the one `python3-picamera2` was built for. `sudo /opt/alpr-device/.venv/bin/pip uninstall -y numpy` so the system numpy is used. |
-| LED never lights | Check the LED's legs (long leg to the resistor, toward pin 11) with `led-test`. |
+| LED never lights | Run `dalpr led-test --colors`: it lights red, green, blue and white in turn. Nothing at all: the common (longest) leg isn't on pin 9, or it's a common-anode LED (set `led_common_anode`). |
+| One colour missing, or the colours are wrong | A loose leg, or two colour legs swapped. `led-test --colors` names each colour as it lights it; move the wires to match, or set `led_rgb_pins` [red, green, blue]. |
 | Plates are seen but rarely confirmed | Aim. Park 5 m behind a car and follow step 2 of [FIELD_TEST.md](FIELD_TEST.md); tilt the camera down a little. |
 | GPS fix takes many minutes every time | The module's backup battery charges while powered; after a few days unpowered it's a cold start again. If HDOP stays above 2 under open sky, the Pi's noise may be the cause; see [HARDWARE.md](HARDWARE.md#first-fix). |
 
@@ -268,7 +287,7 @@ so tell it yourself: `sudo rpi-eeprom-config --edit` and add `PSU_MAX_CURRENT=50
 Check the LED and camera:
 
 ```bash
-dalpr led-test                     # the LED should blink
+dalpr led-test --colors            # the LED should light red, green, blue, then white
 rpicam-hello --list-cameras        # should list imx708
 ```
 
@@ -305,11 +324,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now alpr-device alpr-set
 journalctl -u alpr-device -f      # watch it start; Ctrl-C to stop watching
 ```
 
-You should see one long LED flash as it starts. If you're in a state where collection is off (ME,
+You should see one long white LED flash as it starts. If you're in a state where collection is off (ME,
 NH, AR), it starts and then reads nothing; that's expected.
 
 **Optional bench test:** hold a printed photo of a car with a readable plate about 2-3 m in front
-of the camera. You should get two quick LED flashes. (Stop the service first with
+of the camera. You should get two quick green flashes. (Stop the service first with
 `sudo systemctl stop alpr-device` if you want to run commands by hand; only one program can use the
 camera at a time.)
 

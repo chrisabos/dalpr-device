@@ -12,12 +12,13 @@ SHELL = (0.88, 0.88, 0.85)
 HOOD = (0.16, 0.16, 0.18)
 COL = {"pi": (0.12, 0.5, 0.22), "hat": (0.15, 0.35, 0.7), "metal": (0.78, 0.78, 0.82),
        "cooler": (0.3, 0.3, 0.33), "cam": (0.1, 0.42, 0.2), "dark": (0.08, 0.08, 0.08),
-       "nut": (0.85, 0.68, 0.2)}
+       "nut": (0.85, 0.68, 0.2), "led": (0.92, 0.95, 1.0)}
 GCOL = {"pi_pcb": "pi", "hat_pcb": "hat", "hat_chip": "cooler", "active_cooler": "cooler",
         "gpio_header": "dark", "microsd": "dark", "cam_board": "cam", "cam_back_parts": "cam",
         "cam_lens": "dark", "cam_holder": "dark", "cam_mount": "cooler", "nut_1_4_20": "nut",
         "fan_cooler": "cooler", "audio_jack": "dark", "csi_connector": "dark",
-        "gps_board": "hat", "gps_parts": "metal", "gps_antenna": "nut", "gps_cable": "dark"}
+        "gps_board": "hat", "gps_parts": "metal", "gps_antenna": "nut", "gps_cable": "dark",
+        "status_led": "led"}
 GPS = ("gps_board", "gps_parts", "gps_antenna", "gps_cable")
 
 
@@ -101,7 +102,7 @@ def main(bd, out):
     pod = actor(f("gps_pod"), SHELL) if has_pod else []
     asm = actor(f("tub"), SHELL) + actor(f("lid"), SHELL) + actor(f("hood"), HOOD) + pod
     shot(asm, 25, 40, f"{v.upper()}: front (road side) with anti-glare hood", os.path.join(out, f"{v}_front.png"))
-    shot(asm, 25, -145, f"{v.upper()}: rear - USB-C power, " + ("audio-jack relief, " if v.startswith("pi4") else "") + "zip-tie lugs", os.path.join(out, f"{v}_rear.png"))
+    shot(asm, 25, -145, f"{v.upper()}: rear (faces the driver) - status LED, USB-C power, " + ("audio-jack relief, " if v.startswith("pi4") else "") + "zip-tie lugs", os.path.join(out, f"{v}_rear.png"))
     shot(asm, 20, 95, f"{v.upper()}: right side - " + ("closed, GPS is in the lid pod" if has_pod else "USB-A for the GPS puck"),
          os.path.join(out, f"{v}_right.png"))
     shot(asm + gh(skip=("nut_1_4_20",) + GPS), -12, -85, f"{v.upper()}: left side, from below - microSD slot with finger notch",

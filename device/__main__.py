@@ -5,7 +5,8 @@
     python -m device run --source 0 --sim-gps demo/route.csv     # webcam
     python -m device run --source picam --gps gpsd               # Raspberry Pi (add --no-photos for text only)
     python -m device gps-check --gps uart                        # test a GPIO-wired GPS (GY-GPS6MV2)
-    python -m device led-test                                    # blink the status LED (GPIO17, pin 11)
+    python -m device led-test                                    # blink the status light (RGB LED, or led_type single)
+    python -m device led-test --colors                           # RGB LED: red, green, blue, white in turn
     python -m device led-test --heartbeat                        # show the once-a-minute "all good" blink
     python -m device power-check                                 # is the car on? (uploading after you park)
     python -m device drives                                      # what the last drives saved, and why not
@@ -210,31 +211,37 @@ def cmd_gps_check(cfg, a):
 
 
 def cmd_led_test(cfg, a):
-    from .led import NullLed, open_led
-    led = open_led(cfg.led_pin, cfg.home)
+    from .led import GREEN, NullLed, describe, open_from_config
+    led = open_from_config(cfg)
+    what = describe(cfg)
     if isinstance(led, NullLed):
-        print(f"no LED: led_pin={cfg.led_pin}. Is python3-gpiozero installed and the user in the gpio group?")
+        print(f"no LED: {what}. Is python3-gpiozero installed and the user in the gpio group?")
         return 1
-    if a.upload:
-        print(f"GPIO{cfg.led_pin}: fast flashing for 5 s, as while uploading")
-        try:
+    try:
+        if a.colors:
+            if not led.rgb:
+                print(f"{what}: --colors needs led_type rgb")
+                return 1
+            print(f"{what}: red, green, blue, then white, 2 s each. Each colour should light on its own;")
+            print("a missing one is a loose leg or a wrong pin, and red/blue swapped means the legs are swapped.")
+            for name, c in (("red", (1, 0, 0)), ("green", (0, 1, 0)), ("blue", (0, 0, 1)), ("white", (1, 1, 1))):
+                print(f"  {name}")
+                led._blink(c, 2.0, 0.0, 1)
+                time.sleep(2.3)
+            return 0
+        if a.upload:
+            print(f"{what}: fast {'cyan ' if led.rgb else ''}flashing for 5 s, as while uploading")
             led.uploading(True)
             time.sleep(5)
             led.uploading(False)
-        finally:
-            led.close()
-        return 0
-    if a.heartbeat:
-        print(f"GPIO{cfg.led_pin}: {a.times} single short blinks, 3 s apart, as once a minute when all is well")
-        try:
+            return 0
+        if a.heartbeat:
+            print(f"{what}: {a.times} single short {'green ' if led.rgb else ''}blinks, 3 s apart, as once a minute when all is well")
             for _ in range(a.times):
-                led._once(led.HEARTBEAT_ON_S, 0.0, 1)
+                led._once(led.HEARTBEAT_ON_S, 0.0, 1, GREEN)
                 time.sleep(3.0)
-        finally:
-            led.close()
-        return 0
-    print(f"blinking GPIO{cfg.led_pin} (physical pin 11 for GPIO17) {a.times} times, as on a confirmed plate")
-    try:
+            return 0
+        print(f"{what}: {'green ' if led.rgb else ''}double flash {a.times} times, as on a confirmed plate")
         for _ in range(a.times):
             led.confirmed()
             time.sleep(1.0)
@@ -297,8 +304,8 @@ def cmd_run(cfg, a):
     if a.ble:
         from .ble_peripheral import BlePeripheral
         relay = BlePeripheral()
-    from .led import open_led
-    led = open_led(cfg.led_pin, cfg.home, cfg.led_heartbeat_s)
+    from .led import open_from_config
+    led = open_from_config(cfg)
     led.hello()
     # Not paired yet: blink slowly until the setup page (alpr-setup.service) saves a key, then show
     # "paired". Plates are still read and queued meanwhile; they upload once the key is there.
@@ -471,7 +478,8 @@ def main(argv=None):
     gc.add_argument("--every", type=float, default=5, help="seconds between status lines")
     gc.add_argument("--keep-going", action="store_true", help="keep printing after the first fix")
     gc.add_argument("--show-position", action="store_true", help="also print lat/lon")
-    lt = sub.add_parser("led-test", help="blink the status LED to check its wiring")
+    lt = sub.add_parser("led-test", help="blink the status light to check its wiring")
+    lt.add_argument("--colors", action="store_true", help="RGB LED: light red, green, blue and white in turn")
     lt.add_argument("--times", type=int, default=5)
     lt.add_argument("--upload", action="store_true", help="show the uploading pattern instead")
     lt.add_argument("--heartbeat", action="store_true", help="show the once-a-minute 'all good' blink instead")
