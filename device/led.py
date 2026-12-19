@@ -2,6 +2,10 @@
 
 Patterns:
 * one 1 s flash at start-up: the LED and the service are working;
+* one short (0.3 s) blink every minute: all good. The camera is delivering frames, the GPS has a
+  fresh, precise fix, the device is outside every blocked state, and plates are being read. No
+  heartbeat means something is off: look for the no-GPS flickers, or the device is in (or near) a
+  blocked state, where it stays dark on purpose;
 * two quick flashes: a plate was confirmed and saved to the upload queue;
 * one long (0.8 s) flash: a plate was confirmed but NOT saved (no usable GPS fix, etc.;
   ``python -m device drives`` says why);
@@ -43,7 +47,13 @@ class NullLed:
     def no_gps(self):
         pass
 
+    def healthy(self):
+        pass
+
     def uploading(self, on: bool):
+        pass
+
+    def unhealthy(self):
         pass
 
     def close(self):
@@ -53,10 +63,15 @@ class NullLed:
 class GpioLed:
     UPLOAD_ON_S = UPLOAD_OFF_S = 0.08   # ~6 flashes a second, steady: unlike any one-shot pattern
     UPLOAD_MIN_S = 2.0                  # even a 0.2 s upload flashes long enough to notice
+    HEARTBEAT_ON_S = 0.3                # one blink: shorter than the 0.8 s "dropped", unlike the 2 quick "saved"
+    QUIET_AFTER_ONCE_S = 3.0            # never cut into (or run straight after) another pattern
 
     def __init__(self, pin: int, workdir: str | None = None, on_s: float = 0.15, off_s: float = 0.1, blinks: int = 2,
-                 led=None, clock=time.monotonic, timer=threading.Timer):
+                 led=None, clock=time.monotonic, timer=threading.Timer, heartbeat_s: float = 60.0):
         self.pin, self.on_s, self.off_s, self.blinks = pin, on_s, off_s, blinks
+        self.heartbeat_s = heartbeat_s
+        self._last_once = -1e9       # when the last one-shot pattern started
+        self._last_heartbeat = None  # None: not healthy yet, so the first healthy frame blinks right away
         self.clock, self.timer = clock, timer
         self._lock = threading.RLock()
         self._uploading = False
@@ -75,6 +90,7 @@ class GpioLed:
     def _once(self, on_time: float, off_time: float, n: int):
         with self._lock:
             self._cancel()
+            self._last_once = self.clock()
             self._led.blink(on_time=on_time, off_time=off_time, n=n, background=True)
             if self._uploading:
                 self._later(n * (on_time + off_time) + 0.3, self._upload_blink)
@@ -133,10 +149,35 @@ class GpioLed:
             self._pending.cancel()
             self._pending = None
 
+    # --- heartbeat: one short blink a minute while everything is working ---
+    def healthy(self):
+        """Call on every frame that goes to the plate reader (fresh GPS fix, outside blocked states).
+
+        Blinks once when the device first becomes healthy (at start-up, or after losing the GPS
+        fix), then once every ``heartbeat_s``. Skipped while uploading (the fast flashing already
+        says the device is alive) and for a few seconds after any other pattern, so it never cuts
+        into a plate's double flash.
+        """
+        if not self.heartbeat_s or self.heartbeat_s <= 0:
+            return
+        with self._lock:
+            now = self.clock()
+            if self._last_heartbeat is not None and now - self._last_heartbeat < self.heartbeat_s:
+                return
+            if self._uploading or now - self._last_once < self.QUIET_AFTER_ONCE_S:
+                return  # try again on a later frame
+            self._last_heartbeat = now
+            self._once(self.HEARTBEAT_ON_S, 0.0, 1)
+
+    def unhealthy(self):
+        """Plates are not being read: the next healthy frame blinks straight away."""
+        with self._lock:
+            self._last_heartbeat = None
+
     def no_gps(self, every_s: float = 15.0, clock=None):
         """Three short flickers, at most every ``every_s``: waiting for a usable GPS fix."""
-        import time
-        now = (clock or time.monotonic)()
+        self.unhealthy()
+        now = (clock or self.clock)()
         if now - getattr(self, "_last_no_gps", -1e9) < every_s:
             return
         self._last_no_gps = now
@@ -155,11 +196,11 @@ class GpioLed:
             pass
 
 
-def open_led(pin: int, workdir: str | None = None):
+def open_led(pin: int, workdir: str | None = None, heartbeat_s: float = 60.0):
     if pin is None or pin < 0:
         return NullLed()
     try:
-        led = GpioLed(pin, workdir)
+        led = GpioLed(pin, workdir, heartbeat_s=heartbeat_s)
         log.info("status LED on GPIO%d", pin)
         return led
     except Exception as e:  # no gpiozero (laptop), no permission, pin busy

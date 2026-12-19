@@ -174,3 +174,62 @@ def test_syncer_drives_the_upload_led():
     calls.clear()
     syncer.sync_once()
     assert calls == [True, False]
+
+
+def heartbeat_led(t, **kw):
+    FakeTimer.made = []
+    fake = OffLed()
+    return fake, GpioLed(17, led=fake, clock=lambda: t["now"], timer=FakeTimer, **kw)
+
+
+def test_heartbeat_blinks_once_a_minute_while_healthy():
+    t = {"now": 100.0}
+    fake, led = heartbeat_led(t)
+    for s in range(0, 181):           # three minutes of frames, one a second
+        t["now"] = 100.0 + s
+        led.healthy()
+    assert [(b["n"], b["on_time"]) for b in fake.blinks] == [(1, 0.3)] * 4   # at 0, 60, 120, 180 s
+
+
+def test_heartbeat_stops_without_gps_and_returns_with_it():
+    t = {"now": 100.0}
+    fake, led = heartbeat_led(t)
+    led.healthy()
+    t["now"] = 110
+    led.no_gps(); led.unhealthy()     # fix lost: flickers, no heartbeat
+    for s in range(111, 140):
+        t["now"] = s
+        led.unhealthy()
+    t["now"] = 140
+    led.healthy()                     # fix back: blinks straight away (after the quiet gap)
+    assert [b["n"] for b in fake.blinks] == [1, 3, 1]
+
+
+def test_heartbeat_never_cuts_into_a_plate_double_flash():
+    t = {"now": 100.0}
+    fake, led = heartbeat_led(t)
+    led.confirmed()
+    t["now"] = 101
+    led.healthy()                     # too soon after the plate: waits
+    t["now"] = 103.5
+    led.healthy()
+    assert [b["n"] for b in fake.blinks] == [2, 1]
+
+
+def test_no_heartbeat_while_uploading():
+    t = {"now": 100.0}
+    fake, led = heartbeat_led(t)
+    led.uploading(True)
+    for s in range(0, 120):
+        t["now"] = 100.0 + s
+        led.healthy()
+    assert all(b["n"] is None for b in fake.blinks)
+
+
+def test_heartbeat_can_be_turned_off(monkeypatch):
+    t = {"now": 100.0}
+    fake, led = heartbeat_led(t, heartbeat_s=0)
+    led.healthy()
+    assert fake.blinks == []
+    monkeypatch.setenv("ALPR_LED_HEARTBEAT_S", "0")
+    assert Config.load("/nonexistent.json").led_heartbeat_s == 0
