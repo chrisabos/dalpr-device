@@ -322,7 +322,9 @@ def cmd_run(cfg, a):
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
     parked = False
-    agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf), gps, store, led=led)
+    agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf), gps, store, led=led,
+                  last_fix_path=None if a.sim_gps else Path(cfg.home) / "last_fix.json",
+                  utc_clock=lambda: datetime.fromtimestamp(clock.now(), timezone.utc))
     # Heartbeat for the updater: idle or not, and proof a new version came up. No plates, no position.
     from . import __version__
     from .activity import ActivityFile
@@ -394,7 +396,14 @@ def cmd_run(cfg, a):
                     time.sleep(1)
                 continue
             drive.state_tick(agent.state_now())
-            led.healthy()  # camera, GPS and geofence all OK: one short blink a minute
+            if agent.gps_locked():
+                led.healthy()  # camera, GPS and geofence all OK: one short blink a minute
+            else:
+                # Reading, but plates are saved at the last known coordinate, flagged "no GPS lock".
+                led.no_gps()
+                if time.monotonic() - gps_warned > 60:
+                    gps_warned = time.monotonic()
+                    logging.warning("no GPS lock: plates are saved at the last known coordinate, flagged")
             utc = start_utc + timedelta(seconds=t) if is_file else None
             confirmed_before = agent.counters.confirmed
             agent.process(frame, t, utc)

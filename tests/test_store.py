@@ -33,7 +33,9 @@ def test_batch_shape_is_text_only(store):
     """Photos travel separately (PUT .../photo), never inside the sighting batch or the phone relay."""
     add(store, photo=b"jpeg")
     batch = store.next_batch(10, now=NOW.timestamp())
-    assert set(batch[0]) == {"client_report_id", "plate", "confidence", "observed_at", "lat", "lon", "jurisdiction"}
+    assert set(batch[0]) == {"client_report_id", "plate", "confidence", "observed_at", "lat", "lon", "jurisdiction",
+                             "gps_locked", "gps_fix_age_s"}
+    assert batch[0]["gps_locked"] is True
     cols = {r[1]: r[2] for r in store.db.execute("PRAGMA table_info(sightings)")}
     assert "BLOB" not in cols.values() and not any("image" in c or "photo" in c for c in cols)
 
@@ -116,3 +118,25 @@ def test_survives_reopen(tmp_path):
     p = tmp_path / "q.sqlite3"
     s = Store(p); s.add("ABC123", 0.9, NOW, 30, -97, "TX"); s.close()
     assert len(Store(p).all()) == 1
+
+
+def test_no_gps_lock_flag_travels_with_the_sighting(store):
+    store.add("XYZ789", 0.9, NOW, 30.2672, -97.7431, "TX", gps_locked=False, gps_fix_age_s=42.5)
+    [b] = store.next_batch(10, now=NOW.timestamp())
+    assert b["gps_locked"] is False and b["gps_fix_age_s"] == 42.5
+
+
+def test_old_queue_gets_the_gps_lock_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "q.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE sightings (id TEXT PRIMARY KEY, plate TEXT NOT NULL, confidence REAL,"
+               " observed_at TEXT NOT NULL, observed_ts REAL NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,"
+               " jurisdiction TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL"
+               " DEFAULT 0, server_result TEXT, server_reason TEXT, sent_ts REAL)")
+    db.execute("INSERT INTO sightings(id, plate, confidence, observed_at, observed_ts, lat, lon, jurisdiction)"
+               " VALUES ('a', 'OLD1', 0.9, ?, ?, 30.2, -97.7, 'TX')", (NOW.isoformat(), NOW.timestamp()))
+    db.commit(); db.close()
+    s = Store(path)
+    [b] = s.next_batch(10, now=NOW.timestamp())
+    assert b["gps_locked"] is True and b["gps_fix_age_s"] is None

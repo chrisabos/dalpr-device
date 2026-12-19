@@ -93,7 +93,8 @@ class DriveLog:
         saved = c.queued + c.duplicate
         d = {"version": self.version, "started": _iso(self.started), "updated": _iso(self.clock()),
              "ended": self.ended, "frames_read": c.frames, "frames_not_read": frame_skips,
-             "plates_confirmed": c.confirmed, "plates_saved": c.queued, "plates_repeat": c.duplicate,
+             "plates_confirmed": c.confirmed, "plates_saved": c.queued,
+             "plates_saved_without_gps_lock": getattr(c, "queued_without_gps_lock", 0), "plates_repeat": c.duplicate,
              "plates_dropped": c.confirmed - saved, "drop_reasons": drop_reasons,
              "drop_examples": dict(getattr(c, "skip_examples", {})),
              "photos": {"faces_blurred": getattr(c, "faces_blurred", 0),
@@ -146,6 +147,8 @@ def verdict(d: dict) -> str:
     no_gps = d.get("frames_not_read", {})
     bad_gps = sum(v for k, v in no_gps.items() if "gps" in k)
     parts = [f"{d['plates_confirmed']} confirmed, {d['plates_saved']} saved"
+             + (f" ({d['plates_saved_without_gps_lock']} without a GPS lock, at the last known spot)"
+                if d.get("plates_saved_without_gps_lock") else "")
              + (f", {d['plates_repeat']} repeats" if d.get("plates_repeat") else "")
              + (f", {d['plates_dropped']} dropped ({_fmt(d['drop_reasons'])})" if d.get("plates_dropped") else "")]
     if gps_frames and g.get("frames_fresh_fix", 0) == 0:

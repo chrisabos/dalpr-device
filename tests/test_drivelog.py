@@ -20,7 +20,7 @@ class NoFix(GpsSource):
 
 
 def test_gate_refuses_frames_without_a_usable_fix_or_in_a_blocked_state():
-    cfg = Config()
+    cfg = Config(upload_without_gps_lock=False)
     store = Store(":memory:")
     rec = ScriptedRecognizer({})
     assert Agent(cfg, rec, NoFix(), store).gate() == "frames_no_gps_fix"
@@ -30,6 +30,20 @@ def test_gate_refuses_frames_without_a_usable_fix_or_in_a_blocked_state():
     assert Agent(cfg, rec, StaticGps(*LITTLE_ROCK), store).gate() == "frames_in_blocked_state"
     a = Agent(cfg, rec, StaticGps(*AUSTIN), store)
     assert a.gate() is None and a.state_now() == "TX"
+
+
+def test_gate_without_lock_reads_at_last_known_spot_but_not_with_no_spot_at_all():
+    cfg = Config()
+    store = Store(":memory:")
+    rec = ScriptedRecognizer({})
+    assert Agent(cfg, rec, NoFix(), store).gate() == "frames_no_gps_fix"
+    stale = type("S", (GpsSource,), {"latest": lambda self: Fix(*AUSTIN, at=time.monotonic() - 10, hdop=1)})()
+    a = Agent(cfg, rec, stale, store)
+    assert a.gate() is None and not a.gps_locked()
+    assert Agent(cfg, rec, StaticGps(*AUSTIN, hdop=20), store).gate() is None
+    # Last known spot in a blocked state: still blocked.
+    old_lr = type("S", (GpsSource,), {"latest": lambda self: Fix(*LITTLE_ROCK, at=time.monotonic() - 10, hdop=1)})()
+    assert Agent(cfg, rec, old_lr, store).gate() == "frames_in_blocked_state"
 
 
 def test_summary_records_drops_and_survives_on_disk(tmp_path):

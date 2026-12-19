@@ -63,8 +63,12 @@ class Config:
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
     # --- GPS ---
-    max_fix_age_s: float = 3.0          # older fix => do not record
-    max_hdop: float = 5.0               # worse precision => do not record
+    max_fix_age_s: float = 3.0          # older fix => no GPS lock
+    max_hdop: float = 5.0               # worse precision => no GPS lock
+    # Without a fresh, precise fix, still save plates at the last known coordinate, flagged
+    # gps_locked=false with the coordinate's age. The geofence uses that coordinate too. False =
+    # don't read plates at all without a lock (the behaviour before 0.10.0).
+    upload_without_gps_lock: bool = True
 
     # --- status light (see device/led.py) ---
     led_type: str = "rgb"               # "rgb": one RGB LED (colours); "single": one plain LED on led_pin; "none"
