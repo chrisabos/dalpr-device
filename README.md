@@ -106,7 +106,7 @@ for them.
 | Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
 | No collection in ME, NH, AR | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
-| Trustworthy time and place | Needs a GPS fix under 3 s old with HDOP ≤ 5. The sighting's time is the satellites' UTC time, never the system clock. No GPS time, no record. |
+| Trustworthy time and place | A GPS lock means a fix under 3 s old with HDOP ≤ 5, and the sighting's time is the satellites' UTC time. Without a lock the plate is still saved at the **last known coordinate** (the geofence checks that spot too), flagged `gps_locked: false` with `gps_fix_age_s`, the age of that coordinate. The last good fix is kept on disk, so this works after a restart too. With no coordinate at all, nothing is read. `upload_without_gps_lock: false` restores the strict rule. |
 | No junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
 | Your camera key stays on the device | Pairing stores the camera's own key in `$ALPR_HOME/api_key` (mode 0600). The phone that pairs it never sees it, and it never crosses Bluetooth. |
 | Only signed code runs | Updates must be signed with the project's offline release key; anyone can rebuild a release and check it matches ([docs/UPDATES.md](docs/UPDATES.md)). |
@@ -192,7 +192,7 @@ Once it's set up you don't touch it. It starts when the car starts and stops whe
 | one short green blink every minute | **all good**: camera, GPS and location OK, reading plates |
 | two quick green flashes | a plate was read **and saved** |
 | one long red flash | a plate was read but **not saved** (`dalpr drives` says why) |
-| three yellow flickers every 15 s | no GPS fix, so it isn't reading |
+| three yellow flickers every 15 s | no GPS lock: still reading, saving plates at the last known spot (flagged). With no spot at all yet, not reading |
 | fast steady cyan flashing | **uploading**. When it stops, it's safe to switch the car off |
 | nothing at all | in or near a blocked state (ME, NH, AR): not reading, on purpose |
 

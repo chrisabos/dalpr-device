@@ -221,8 +221,8 @@ queue and camera key are never touched. Details: [UPDATES.md](UPDATES.md).
 | Symptom | Likely cause and fix |
 |---|---|
 | Pi freezes, SSH drops, or the SD card gets corrupted | **Power.** Run `vcgencmd get_throttled`: anything other than `throttled=0x0` means undervoltage or overheating. Use a 5 V 3 A supply (Pi 5: 5 A) and check the fan. |
-| Three yellow flickers every 15 s and nothing saved | **No GPS fix.** Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
-| `drives` shows plates dropped as `no_gps_fix` | Same as above. The device won't save a plate without a fresh fix. |
+| Three yellow flickers every 15 s | **No GPS lock.** Plates are still saved at the last known spot, flagged; if the device never had a fix, nothing is saved. Run `gps-check`. "No data" means a loose or swapped TX/RX wire; check every GPS wire is firmly on its pin. |
+| `drives` shows plates dropped as `no_gps_fix` | Same as above: the device has had no fix at all, so it has no spot to save plates at. |
 | Nothing at all is read | You may be in or within 2 km of a blocked state. `journalctl -u alpr-device` says so. |
 | "Camera busy" or the camera won't open | The service already has it. `sudo systemctl stop alpr-device` before running commands by hand. |
 | `pip install` fails partway or the model file is corrupt | A download was cut off. Re-run with `sudo /opt/alpr-device/.venv/bin/pip install --force-reinstall --no-cache-dir -r /opt/alpr-device/current/requirements.txt`. |

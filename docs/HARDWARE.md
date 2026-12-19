@@ -196,7 +196,7 @@ patterns are the same as on the single LED older builds used, so a one-colour LE
 | one short (0.3 s) green blink every minute | **all good**: frames coming from the camera, a fresh and precise GPS fix, outside every blocked state, plates being read. Skipped while uploading |
 | two quick green flashes | a plate was confirmed **and saved** to the upload queue |
 | one long (0.8 s) red flash | a plate was confirmed but **not saved**; `python -m device drives` says why |
-| three short yellow flickers every 15 s | no usable GPS fix, so plates are **not being read**; run `gps-check` |
+| three short yellow flickers every 15 s | no GPS lock. Plates are still read and saved at the **last known coordinate**, flagged as taken without a lock. If the device has never had a fix, nothing is read. Run `gps-check` |
 | fast steady cyan flashing (about 6 a second) | data is **uploading**. When it stops, everything that could be sent has gone, so it's safe to switch the car off |
 | no heartbeat, no flickers | inside (or within 2 km of) a blocked state: not reading, on purpose. If the device is somewhere else, check the service (`systemctl status alpr-device`) |
 
@@ -206,9 +206,12 @@ again. If the car has no WiFi in reach, nothing flashes and the data waits for t
 `dalpr led-test --upload` shows the pattern, and `dalpr led-test --heartbeat` shows the once-a-minute blink. Set
 `led_heartbeat_s` (or `ALPR_LED_HEARTBEAT_S`) to change the interval; `0` turns the heartbeat off.
 
-Plates are only read when a confirmed plate could be saved: a fresh GPS fix with good precision,
-outside every blocked state and its 2 km border buffer. Without a fix the device can't tell
-whether it is in a blocked state, so it doesn't read at all.
+Plates are only read when a confirmed plate could be saved: outside every blocked state and its
+2 km border buffer. With a fresh, precise fix that is judged from the fix. Without one, the device
+uses the last coordinate it had (kept in `$ALPR_HOME/last_fix.json`, so it survives a restart):
+plates are saved there, flagged `gps_locked: false` with the age of that coordinate, and the
+geofence checks that spot. With no coordinate at all it can't tell whether it is in a blocked
+state, so it doesn't read. Set `upload_without_gps_lock` to `false` to only read with a lock.
 
 Use a **5 mm diffused, common-cathode** RGB LED (legs, longest second from the left: red, common,
 green, blue). Each colour leg gets its own resistor:

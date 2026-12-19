@@ -1,11 +1,14 @@
 """The capture pipeline: frame -> plate reads -> consensus -> GPS + clock + geofence -> queue."""
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from .config import Config
 from .consensus import Consensus
@@ -18,6 +21,22 @@ from .sync import Syncer
 log = logging.getLogger("alpr.agent")
 
 MAX_CLOCK_SKEW = timedelta(minutes=2)
+LAST_FIX_SAVE_EVERY_S = 30.0
+
+
+@dataclass(frozen=True)
+class Position:
+    """Where a plate was seen, as well as the device knows.
+
+    ``locked`` is True with a fresh, precise fix. Without one the position is the latest
+    coordinate the device had (this run's last fix, else the one saved before the last restart)
+    and ``fix_age_s`` says how old that coordinate was at the time of the picture.
+    """
+    lat: float
+    lon: float
+    locked: bool
+    fix_age_s: float | None
+    utc_now: datetime | None    # current satellite time, when this run's GPS has given one
 
 
 @dataclass
@@ -25,6 +44,7 @@ class Counters:
     frames: int = 0
     confirmed: int = 0
     queued: int = 0
+    queued_without_gps_lock: int = 0   # saved with the last known coordinate, flagged gps_locked=false
     duplicate: int = 0
     faces_blurred: int = 0          # faces obscured in kept photos (device/faces.py)
     photos_no_face_check: int = 0   # photos not kept because the face check couldn't run
@@ -39,8 +59,15 @@ class Counters:
 
 class Agent:
     def __init__(self, cfg: Config, recognizer: Recognizer, gps: GpsSource, store: Store,
-                 geofence: Geofence | None = None, wall_clock=lambda: datetime.now(timezone.utc), led=None):
+                 geofence: Geofence | None = None, wall_clock=lambda: datetime.now(timezone.utc), led=None,
+                 last_fix_path: str | os.PathLike | None = None, utc_clock=None):
         self.cfg, self.rec, self.gps, self.store = cfg, recognizer, gps, store
+        # Time for a sighting taken with no satellite time this run: GPS-corrected clock if given.
+        self.utc_clock = utc_clock or wall_clock
+        # Last good fix, kept on disk so a restart without a lock still knows where it last was.
+        self.last_fix_path = Path(last_fix_path) if last_fix_path else None
+        self._saved = self._load_last_fix()
+        self._saved_at = 0.0
         self.led = led  # status LED: blinks on every confirmed plate (device/led.py)
         self.fence = geofence or Geofence(cfg.blocked_states, cfg.border_buffer_m)
         self.consensus = Consensus(cfg.min_frames, cfg.min_confidence, cfg.track_timeout_s,
@@ -66,20 +93,82 @@ class Agent:
     def gate(self) -> str | None:
         """Should this frame be read at all? None = yes, else the reason not to.
 
-        Recognition only runs when a confirmed plate could actually be saved: a current GPS fix,
-        precise enough, outside every blocked state (and its border buffer). Without a fix there
-        is no way to know the device isn't in a blocked state, so nothing is read.
+        Recognition only runs when a confirmed plate could actually be saved: outside every blocked
+        state (and its border buffer). With a fresh, precise fix that is judged from the fix. Without
+        a lock (``upload_without_gps_lock``) it is judged from the last known coordinate, and the
+        sighting is flagged; with no coordinate at all there is no way to know the device isn't in
+        a blocked state, so nothing is read.
         """
         fix = self.gps.latest()
-        if fix is None:
+        if not self.cfg.upload_without_gps_lock or (fix is None and self._saved is None):
+            why = self._lock_problem(fix)
+            if why:
+                return "frames_" + why
+        pos = self.position()
+        if pos is None:
             return "frames_no_gps_fix"
-        if fix.age() > self.cfg.max_fix_age_s:
-            return "frames_stale_gps_fix"
-        if fix.hdop is not None and fix.hdop > self.cfg.max_hdop:
-            return "frames_poor_gps_precision"
-        if not self._fence(fix.lat, fix.lon).allowed:
+        if not self._fence(pos.lat, pos.lon).allowed:
             return "frames_in_blocked_state"
         return None
+
+    def gps_locked(self) -> bool:
+        """True with a fresh, precise fix (frames read without one are flagged)."""
+        return self._lock_problem(self.gps.latest()) is None
+
+    def _lock_problem(self, fix) -> str | None:
+        if fix is None:
+            return "no_gps_fix"
+        if fix.age() > self.cfg.max_fix_age_s:
+            return "stale_gps_fix"
+        if fix.hdop is not None and fix.hdop > self.cfg.max_hdop:
+            return "poor_gps_precision"
+        return None
+
+    def position(self) -> Position | None:
+        """Best position right now: the fix when locked, else the latest coordinate the device had."""
+        fix = self.gps.latest()
+        if fix is not None and self._lock_problem(fix) is None:
+            self._remember(fix)
+            return Position(fix.lat, fix.lon, True, round(fix.age(), 1), fix.utc_now())
+        if fix is not None:  # this run's last fix: stale, or not precise enough
+            return Position(fix.lat, fix.lon, False, round(fix.age(), 1), fix.utc_now())
+        s = self._saved
+        if s is None:
+            return None
+        age = None
+        if s.get("utc"):
+            try:
+                age = max(0.0, round((self.utc_clock() - datetime.fromisoformat(s["utc"])).total_seconds(), 1))
+            except (TypeError, ValueError):
+                age = None
+        return Position(s["lat"], s["lon"], False, age, None)
+
+    def _remember(self, fix) -> None:
+        """Keep the last good fix in memory, and on disk every ``LAST_FIX_SAVE_EVERY_S``."""
+        utc = fix.utc_now() or self.utc_clock()
+        self._saved = {"lat": fix.lat, "lon": fix.lon, "utc": utc.isoformat()}
+        if self.last_fix_path is None or time.monotonic() - self._saved_at < LAST_FIX_SAVE_EVERY_S:
+            return
+        self._saved_at = time.monotonic()
+        try:
+            self.last_fix_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.last_fix_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._saved))
+            os.replace(tmp, self.last_fix_path)
+        except OSError as e:
+            log.warning("could not save last GPS fix: %s", e)
+
+    def _load_last_fix(self) -> dict | None:
+        if self.last_fix_path is None:
+            return None
+        try:
+            d = json.loads(self.last_fix_path.read_text())
+            lat, lon = float(d["lat"]), float(d["lon"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        return {"lat": lat, "lon": lon, "utc": d.get("utc")}
 
     def fence_ok(self) -> bool:
         """True when a frame may be read (see ``gate``)."""
@@ -112,21 +201,26 @@ class Agent:
         for c in confirmed:
             self.counters.confirmed += 1
             fix = self.gps.latest()
-            why = None
-            if fix is None:
-                why = "no_gps_fix"
-            elif fix.age() > self.cfg.max_fix_age_s:
-                why = "stale_gps_fix"
-            elif fix.hdop is not None and fix.hdop > self.cfg.max_hdop:
-                why = "poor_gps_precision"
-            else:
-                decision = self._fence(fix.lat, fix.lon)
-                if not decision.allowed:
-                    why = "geofenced"
+            why, pos, decision, when = None, None, None, None
+            if not self.cfg.upload_without_gps_lock:
+                why = self._lock_problem(fix)
+            if why is None:
+                pos = self.position()
+                if pos is None:
+                    why = "no_gps_fix"
                 else:
-                    when = utc_override or self._now_utc(fix)
-                    if when is None:
-                        why = "no_gps_time"
+                    decision = self._fence(pos.lat, pos.lon)
+                    if not decision.allowed:
+                        why = "geofenced"
+                    elif utc_override is not None:
+                        when = utc_override
+                    elif pos.locked:
+                        when = self._now_utc(fix)
+                        if when is None:
+                            why = "no_gps_time"
+                    else:
+                        # No lock: satellite time if this run has had it, else the (GPS-corrected) clock.
+                        when = pos.utc_now or self.utc_clock()
             if why:
                 dropped += 1
                 self.counters.skip(why, None if fix is None else {
@@ -148,12 +242,16 @@ class Agent:
                     log.error("photo not kept: %s", e)
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
-            result, _ = self.store.add(c.plate, c.confidence, when, fix.lat, fix.lon, decision.state, photo=jpeg)
+            result, _ = self.store.add(c.plate, c.confidence, when, pos.lat, pos.lon, decision.state, photo=jpeg,
+                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s)
             if result == "duplicate":
                 self.counters.duplicate += 1
             else:
                 self.counters.queued += 1
-            log.info("%s %s conf=%.2f %s (%.5f,%.5f)", result, c.plate, c.confidence, decision.state, fix.lat, fix.lon)
+                if not pos.locked:
+                    self.counters.queued_without_gps_lock += 1
+            log.info("%s %s conf=%.2f %s (%.5f,%.5f)%s", result, c.plate, c.confidence, decision.state, pos.lat,
+                     pos.lon, "" if pos.locked else f" NO GPS LOCK, last fix {pos.fix_age_s} s old")
             out.append((c.plate, result))
         if self.led is not None:
             # Two quick flashes = saved. One long flash = confirmed but NOT saved (see `device drives`).
