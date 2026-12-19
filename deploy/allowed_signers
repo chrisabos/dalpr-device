@@ -1,3 +1,4 @@
 # The release key devices trust. One line: alpr-release namespaces="alpr-device-release" ssh-ed25519 AAAA...
 # Generate the key on your own computer (see docs/UPDATES.md) and paste its public half below.
 # install-updater.sh copies this file to /etc/alpr-device/allowed_signers; updates never change it.
+alpr-release namespaces="alpr-device-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKgdQYhiGHTgz0BPNAqYoeGSqbAVh+TGsRPWA8D5JP8d alpr-release
