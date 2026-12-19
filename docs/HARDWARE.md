@@ -234,7 +234,7 @@ lights. A missing colour is a loose leg; swapped colours mean swapped wires (mov
 | `led_type` | `rgb` | `rgb`, `single` (one plain LED on `led_pin`) or `none` |
 | `led_rgb_pins` | `[22, 17, 23]` | BCM numbers for red, green, blue |
 | `led_common_anode` | `false` | `true` for a common-anode LED: its common leg goes to 3.3 V (pin 1) |
-| `led_brightness` | `1.0` | 0.05-1, dims every colour, for night driving |
+| `led_brightness` | `1.0` | 0.05-1, dims every colour, for night driving. Needs PWM: if the pins can't do PWM, the log says so and the colours run full on |
 | `led_pin` | `17` | the single LED's pin; `-1` turns the light off whatever the type |
 
 **Older builds with one plain LED** (330 Ω from pin 11 to the LED's long leg, short leg to pin 9)

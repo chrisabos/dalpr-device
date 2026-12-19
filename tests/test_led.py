@@ -298,3 +298,35 @@ def test_open_led_types_fall_back_quietly():
     assert isinstance(open_led(17, led_type="rgb", rgb_pins=[1, 2]), NullLed)
     led = open_led(17, led_type="rgb")  # no GPIO here: NullLed, never raises
     led.hello(); led.close()
+
+
+# --- running by hand: lgpio's working dir, and pin libraries without PWM ---
+
+def test_lgpio_workdir_is_made_writable(monkeypatch, tmp_path):
+    from device.led import ensure_lgpio_workdir
+    monkeypatch.delenv("LG_WD", raising=False)
+    home = tmp_path / "not-yet" / ".alpr-device"
+    assert ensure_lgpio_workdir(str(home)) == str(home) and home.is_dir()
+    monkeypatch.setenv("LG_WD", "/nonexistent/dir")
+    monkeypatch.chdir(tmp_path)
+    assert ensure_lgpio_workdir(None) == str(tmp_path)
+    monkeypatch.setenv("LG_WD", str(home))
+    assert ensure_lgpio_workdir(str(tmp_path)) == str(home)  # a usable LG_WD (the service's) is kept
+
+
+def test_rgb_without_pwm_uses_full_on_colours(monkeypatch):
+    import sys, types
+    made = []
+
+    class RGBLED(FakeLed):
+        def __init__(self, r, g, b, active_high=True, pwm=True):
+            if pwm:
+                raise RuntimeError("PWM is not supported on pin GPIO22")
+            super().__init__()
+            made.append(self)
+
+    monkeypatch.setitem(sys.modules, "gpiozero", types.SimpleNamespace(RGBLED=RGBLED))
+    led = GpioLed((22, 17, 23), rgb=True, brightness=0.25)
+    assert led.pwm is False
+    led.hello(); led.dropped(); led.no_gps(clock=lambda: 1e6); led.uploading(True)
+    assert [b["on_color"] for b in made[0].blinks] == [(1, 1, 1), (1, 0, 0), (1, 1, 0), (0, 1, 1)]

@@ -215,7 +215,8 @@ def cmd_led_test(cfg, a):
     led = open_from_config(cfg)
     what = describe(cfg)
     if isinstance(led, NullLed):
-        print(f"no LED: {what}. Is python3-gpiozero installed and the user in the gpio group?")
+        print(f"no LED: {what}. Is python3-gpiozero installed and the user in the gpio group? "
+              "The warning above says why the pins couldn't be opened.")
         return 1
     try:
         if a.colors:

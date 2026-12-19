@@ -56,6 +56,36 @@ CYAN = (0.0, 0.8, 1.0)
 DEFAULT_RGB_PINS = (22, 17, 23)   # BCM red, green, blue = physical pins 15, 11, 16
 
 
+def _writable_dir(path) -> bool:
+    return bool(path) and os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)
+
+
+def ensure_lgpio_workdir(workdir: str | None = None) -> str:
+    """Point lgpio (gpiozero's default pin library) at a directory it can write to.
+
+    lgpio keeps small pipe files in ``LG_WD``, or in the current directory. The service sets
+    LG_WD=/var/lib/alpr-device, but a command run by hand (``led-test`` from the home folder,
+    with ALPR_HOME not created yet) has neither, and then gpiozero silently falls back to a pin
+    library without PWM. Keep a usable LG_WD; else use ``workdir`` (created if missing), the
+    current directory or the temp directory, whichever is writable first. Call before gpiozero
+    opens its first pin.
+    """
+    import tempfile
+    cur = os.environ.get("LG_WD")
+    if _writable_dir(cur):
+        return cur
+    if workdir:
+        try:
+            os.makedirs(workdir, exist_ok=True)
+        except OSError:
+            pass
+    for d in (workdir, os.getcwd(), tempfile.gettempdir()):
+        if _writable_dir(d):
+            os.environ["LG_WD"] = str(d)
+            return str(d)
+    return cur or ""
+
+
 class NullLed:
     pin = None
 
@@ -102,6 +132,7 @@ class GpioLed:
         """``pin``: one BCM number, or with ``rgb`` the (red, green, blue) BCM numbers."""
         self.pin, self.on_s, self.off_s, self.blinks = pin, on_s, off_s, blinks
         self.rgb = rgb
+        self.pwm = True          # RGB only: False = each colour leg fully on or off (no PWM on these pins)
         self.brightness = max(0.05, min(1.0, float(brightness)))
         self.heartbeat_s = heartbeat_s
         self._last_once = -1e9       # when the last one-shot pattern started
@@ -115,12 +146,17 @@ class GpioLed:
         if led is None:
             # lgpio writes small files in its working directory, and the service's working
             # directory (/opt/alpr-device) is read-only. Point it somewhere writable.
-            if workdir:
-                os.environ.setdefault("LG_WD", workdir)
+            ensure_lgpio_workdir(workdir)
             if rgb:
                 from gpiozero import RGBLED
                 r, g, b = pin
-                led = RGBLED(r, g, b, active_high=not common_anode, pwm=True)
+                try:
+                    led = RGBLED(r, g, b, active_high=not common_anode, pwm=True)
+                except Exception as e:  # pin library without PWM: plain on/off colours still work
+                    log.warning("RGB LED: no PWM on GPIO%d/%d/%d (%s); using full-on colours, "
+                                "led_brightness has no effect", r, g, b, e)
+                    led = RGBLED(r, g, b, active_high=not common_anode, pwm=False)
+                    self.pwm = False
             else:
                 from gpiozero import LED
                 led = LED(pin)
@@ -129,7 +165,10 @@ class GpioLed:
     def _blink(self, color, on_time: float, off_time: float, n):
         """Start a background blink; ``color`` only matters on an RGB LED."""
         if self.rgb:
-            c = tuple(round(v * self.brightness, 3) for v in color)
+            if self.pwm:
+                c = tuple(round(v * self.brightness, 3) for v in color)
+            else:  # without PWM each leg is on or off: yellow = red + green, cyan = green + blue
+                c = tuple(1 if v >= 0.5 else 0 for v in color)
             self._led.blink(on_time=on_time, off_time=off_time, fade_in_time=0, fade_out_time=0,
                             on_color=c, off_color=(0, 0, 0), n=n, background=True)
         else:
