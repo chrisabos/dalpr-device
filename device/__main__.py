@@ -114,6 +114,8 @@ def cmd_status(cfg, a):
     else:
         out["queue"] = _store(cfg).stats()
     last = latest(Path(cfg.home) / "drives", 1)
+    from .metrics import read_totals
+    out["miles_and_hours"] = read_totals(Path(cfg.home) / "metrics.json")
     out["last_run"] = ({k: last[0].get(k) for k in ("started", "updated", "ended", "verdict")} if last else None)
     print(json.dumps(out, indent=2))
 
@@ -310,8 +312,11 @@ def cmd_run(cfg, a):
     pairing = {"waiting": cfg.read_api_key() is None, "checked": time.monotonic()}
     if pairing["waiting"]:
         led.waiting_to_pair(True)
+    # Miles driven and hours online, per day; sent to the server after the sightings.
+    from .metrics import Metrics
+    metrics = Metrics(Path(cfg.home) / "metrics.json", cfg.max_fix_age_s, cfg.max_hdop, clock=clock.now)
     syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
-                                           led=led)
+                                           led=led, metrics=metrics)
     from .power import ParkWatch, open_sense
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
@@ -369,6 +374,9 @@ def cmd_run(cfg, a):
             beat.beat(fix.speed_mps if fix else None)
             drive.gps_tick(fix, cfg.max_fix_age_s, cfg.max_hdop, getattr(gps, "sats_used", None))
             why = agent.gate()
+            # Odometer and online/moving/reading time (counts in blocked states too); totals only.
+            metrics.tick(fix, reading=not why, confirmed=agent.counters.confirmed, saved=agent.counters.queued)
+            metrics.write()
             if why:
                 # No usable GPS fix, or inside (or near) a blocked state: don't run recognition at all.
                 agent.counters.skip(why)
@@ -410,6 +418,8 @@ def cmd_run(cfg, a):
         if flog:
             flog.close()
         bg.stop()
+        metrics.tick(None, confirmed=agent.counters.confirmed, saved=agent.counters.queued)  # the last frame's plates
+        metrics.write(force=True)
         park_result = None
         if parked:
             from .power import drain
@@ -419,6 +429,7 @@ def cmd_run(cfg, a):
             syncer.sync_once()
         sense.close()
         led.close()
+        metrics.write(force=True)
         drive.close(store.stats())
         c = agent.counters
         print(json.dumps({"frames": c.frames, "confirmed": c.confirmed, "queued": c.queued,

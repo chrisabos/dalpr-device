@@ -17,7 +17,7 @@ and what's limiting it (range, blur, light or CPU). Takes about 30 minutes.
    After about 30 seconds stop it (Ctrl-C) and run `python -m device fieldreport /tmp/aim.csv`. You
    want `frames_with_plate_pct` near 100 and `confirmed_plates` ≥ 1. If not, the plate is
    probably outside the ROI: aim the camera a little lower, or widen `roi` in `config.json`.
-3. Pick a route **outside ME, NH, AR and GA** (the device won't run there) with lots of
+3. Pick a route **outside ME, NH and AR** (the device won't run there) with lots of
    parked cars: a residential street, a parking lot aisle, a downtown block.
 
 ## The drive
