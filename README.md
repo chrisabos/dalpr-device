@@ -35,8 +35,9 @@ building one at home. The server it uploads to is
 
 - **Reads plates on the device.** A Raspberry Pi runs an open plate detector and OCR model on
   every camera frame. Nothing is streamed: frames are processed in memory and thrown away.
-- **Only keeps plates it is sure of.** A plate has to be read the same way on 3 frames, with an
-  average confidence of 0.80 or more, before it counts.
+- **Only keeps plates it is sure of.** A plate counts once it is read with a confidence of 0.50
+  or more. One good frame is enough by default; set `min_frames` to 2 or 3 to also require the
+  same reading on several frames.
 - **Stamps each plate with satellite time and position.** A small GPS module supplies both, so a
   sighting's time can't be faked by changing the Pi's clock. No fix, no record.
 - **Respects state lines.** It knows, offline, which US state it is in, and doesn't read plates at
@@ -56,8 +57,8 @@ building one at home. The server it uploads to is
 
 ```
                      ┌──────────────────────── on your windshield (Raspberry Pi) ────────────────────────┐
- camera frame ─────► │ plate detector + OCR ─► 3-frame consensus ─► GPS fix + satellite time ─► geofence │
- (Camera Module 3)   │   (fast-alpr, ONNX)       (conf ≥ 0.80)        (fresh, HDOP ≤ 5)          (blocked  │
+ camera frame ─────► │ plate detector + OCR ─► plate confirm   ─► GPS fix + satellite time ─► geofence │
+ (Camera Module 3)   │   (fast-alpr, ONNX)       (conf ≥ 0.50)        (fresh, HDOP ≤ 5)          (blocked  │
                      │                                                                           states)  │
                      │                         face-blurred vehicle photo ─► SQLite queue (21-day max) ◄─┘
                      └───────────────────────────────────────────────────────────────┬────────────────────┘
@@ -107,7 +108,7 @@ for them.
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
 | No collection in ME, NH, AR | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
 | Trustworthy time and place | A GPS lock means a fix under 3 s old with HDOP ≤ 5, and the sighting's time is the satellites' UTC time. Without a lock the plate is still saved at the **last known coordinate** (the geofence checks that spot too), flagged `gps_locked: false` with `gps_fix_age_s`, the age of that coordinate. The last good fix is kept on disk, so this works after a restart too. With no coordinate at all, nothing is read. `upload_without_gps_lock: false` restores the strict rule. |
-| No junk or repeats | 3-frame consensus at ≥0.80 confidence; local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
+| No junk or repeats | one read at ≥0.50 confidence by default (`min_frames`, `min_confidence` raise it); local dedupe uses the server's rule (same plate, 10 min, 200 m); retries are idempotent. |
 | Your camera key stays on the device | Pairing stores the camera's own key in `$ALPR_HOME/api_key` (mode 0600). The phone that pairs it never sees it, and it never crosses Bluetooth. |
 | Only signed code runs | Updates must be signed with the project's offline release key; anyone can rebuild a release and check it matches ([docs/UPDATES.md](docs/UPDATES.md)). |
 

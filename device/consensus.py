@@ -1,12 +1,14 @@
-"""Multi-frame consensus.
+"""Plate confirmation (optionally multi-frame).
 
-A single frame's OCR is noisy. A plate is only *confirmed* when the same normalised text
-has been read in at least ``min_frames`` frames, with mean confidence >= ``min_confidence``,
-while the plate is in view. One confirmed read is emitted per pass of a vehicle; the
+A plate is *confirmed* when the same normalised text has been read in at least ``min_frames``
+frames, with mean confidence >= ``min_confidence``, while the plate is in view. The default is
+one frame: a single read at or above ``min_confidence`` counts. Raise ``min_frames`` to 2 or 3 to
+trade missed plates for fewer OCR errors. One confirmed read is emitted per pass of a vehicle; the
 plate's track ends after ``track_timeout_s`` without a sighting.
 
 When photos are on, each track also keeps a crop of the vehicle from its single best frame
-(highest OCR confidence so far); the confirmed read carries it as ``photo``, with the plate's
+(highest OCR confidence so far, so with ``min_frames=1`` the confirming frame itself); the
+confirmed read carries it as ``photo``, with the plate's
 box inside that crop as ``photo_plate`` (kept sharp when faces are blurred).
 """
 from __future__ import annotations
@@ -38,7 +40,7 @@ class Confirmed:
 
 
 class Consensus:
-    def __init__(self, min_frames: int = 3, min_confidence: float = 0.8, track_timeout_s: float = 2.0,
+    def __init__(self, min_frames: int = 1, min_confidence: float = 0.5, track_timeout_s: float = 2.0,
                  photos: bool = False, photo_context: float = 4.0):
         self.min_frames, self.min_conf, self.timeout = min_frames, min_confidence, track_timeout_s
         self.photos, self.photo_context = photos, photo_context
