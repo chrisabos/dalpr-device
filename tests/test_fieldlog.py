@@ -35,8 +35,22 @@ def test_agent_reports_frame_stats():
     from device.store import Store
     rec = ScriptedRecognizer({0: [PlateRead("ABC123", 0.9)], 1: [PlateRead("ABC123", 0.9)],
                               2: [PlateRead("ABC123", 0.9)]})
-    a = Agent(Config(), rec, StaticGps(30.2672, -97.7431), Store(":memory:"))
+    a = Agent(Config(min_frames=3), rec, StaticGps(30.2672, -97.7431), Store(":memory:"))
     a.process(None, 0.0)
     assert a.last_frame["detections"] == 1 and a.last_frame["confirmed"] == []
     a.process(None, 0.2); a.process(None, 0.4)
     assert a.last_frame["confirmed"] == ["ABC123"] and a.last_frame["infer_ms"] >= 0
+
+
+def test_agent_confirms_on_first_frame_by_default():
+    from device.agent import Agent
+    from device.config import Config
+    from device.gps import StaticGps
+    from device.recognizer import PlateRead, ScriptedRecognizer
+    from device.store import Store
+    rec = ScriptedRecognizer({0: [PlateRead("ABC123", 0.9)], 1: [PlateRead("ABC123", 0.9)]})
+    a = Agent(Config(), rec, StaticGps(30.2672, -97.7431), Store(":memory:"))
+    a.process(None, 0.0)
+    assert a.last_frame["confirmed"] == ["ABC123"]
+    a.process(None, 0.2)
+    assert a.last_frame["confirmed"] == []  # one read per pass

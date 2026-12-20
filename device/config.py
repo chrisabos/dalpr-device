@@ -29,8 +29,8 @@ class Config:
     ocr_model: str = "cct-xs-v2-global-model"
     detector_conf: float = 0.4
     process_fps: float = 0.0            # cap on frames/s run through the model; 0 = as fast as the CPU allows
-    min_frames: int = 3                 # multi-frame consensus: identical reads needed
-    min_confidence: float = 0.80        # mean OCR confidence of the agreeing reads
+    min_frames: int = 1                 # agreeing reads needed to confirm a plate (1 = a single frame; 2-3 = fewer OCR errors)
+    min_confidence: float = 0.50        # mean OCR confidence of the agreeing reads
     track_timeout_s: float = 2.0        # a plate unseen this long is finalised
 
     # --- camera, tuned for driving (see docs/FIELD_TEST.md) ---
