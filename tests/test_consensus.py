@@ -51,7 +51,7 @@ def test_normalize_matches_backend():
 
 def test_default_confirms_on_one_frame_once_per_pass():
     c = Consensus()
-    assert c.min_frames == 1
+    assert c.min_frames == 1 and c.min_conf == 0.5
     out = c.update([r("ABC123")], 0.0)
     assert [x.plate for x in out] == ["ABC123"] and out[0].frames == 1
     assert c.update([r("ABC123")], 0.2) == []  # same pass, no second emit
@@ -59,11 +59,11 @@ def test_default_confirms_on_one_frame_once_per_pass():
 
 def test_default_single_frame_still_needs_confidence():
     c = Consensus()
-    assert c.update([r("ABC123", 0.79)], 0.0) == []
+    assert c.update([r("ABC123", 0.3)], 0.0) == []
     # a later, better frame in the same pass confirms (mean of all reads in the pass)
-    assert c.update([r("ABC123", 0.95)], 0.2)[0].frames == 2
+    assert c.update([r("ABC123", 0.95)], 0.2)[0].frames == 2  # mean 0.625
 
 
 def test_config_default_is_one_frame():
     from device.config import Config
-    assert Config().min_frames == 1
+    assert Config().min_frames == 1 and Config().min_confidence == 0.5
