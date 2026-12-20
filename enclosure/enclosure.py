@@ -21,6 +21,9 @@ Parts:
   lid   - top plate: 1/4"-20 captive nut boss, vents, 4 x M3 screws into the tub
   hood  - anti-glare camera hood, 2 x M2.5 screws through the front wall
   gps_pod - (gps="pod" only) cover over the GPS board and antenna on the lid
+  gps_board_bracket, gps_antenna_bracket - (gps="inside") clamp the board and antenna under the lid
+  gps_board_shield, gps_antenna_shield - (gps="inside", optional) the same brackets as RF shield cups:
+            solid floor + walls, to cover in copper tape and ground; printed instead of the brackets
 
 Coordinate frame (all mm): x = left->right, y = back->front (front faces the road),
 z = up. Origin = inner rear-left corner of the tub at floor level (z=0 is the bottom face).
@@ -159,6 +162,17 @@ P = dict(
     gps_br_pilot=2.2, gps_br_clear=2.9,  # M2.5 x 8 screws: pilot in the boss, clearance in the ear
     gps_ear=6.0,                 # bracket ear width
     gps_clear=0.8,               # inside: min gap between the GPS parts and anything below them
+    # RF shield cups (gps="inside"): print these INSTEAD of the two brackets. Same screws, same
+    # bosses, same box: each cup is its bracket with a solid floor and walls up to the lid, so the
+    # board and antenna sit in a closed tray between them and the Pi/camera. Copper tape on the
+    # OUTSIDE (floor + walls), one wire to a Pi GND pin. The antenna's sky face stays open.
+    gps_shield=True,             # also export the shield cups (stl/<variant>/gps_*_shield_<variant>.stl)
+    gps_sh_wall=1.2,             # cup wall thickness
+    gps_sh_floor=1.2,            # antenna cup floor (the board cup's floor is its 2 mm bracket plate)
+    gps_sh_cable=1.8,            # antenna cup: room for the u.FL cable between the floor and the antenna
+    gps_sh_gap=0.4,              # air between the cup walls and the lid's pockets / bosses / lip
+    gps_sh_top=0.4,              # gap between the wall tops and the lid's underside
+    gps_sh_lug=(7.0, 8.0, 2.4),  # ground lug on the board cup (out, wide, hole) for the ground wire
     # --- visor clip: slides onto the sun visor, screws into the lid's 1/4"-20 nut ---
     visor_sizes=(20.0, 25.0, 30.0),  # visor thicknesses to export clips for (measure yours)
     clip_w=36.0,                 # clip width (x); its two keys drop into the lid vent slots either side of the nut
@@ -651,6 +665,118 @@ def make_gps_brackets(g):
 
 
 # ----------------------------------------------------------------------------
+# GPS SHIELD CUPS (gps="inside"): the two brackets with solid floors and walls, to cover in
+# copper tape and ground. They go in place of the brackets, on the same screws and bosses.
+# ----------------------------------------------------------------------------
+def _grow(c, d):
+    return (c[0] - d, c[1] - d, c[2] + d, c[3] + d)
+
+
+def _rect(c, z0, h):
+    return box(c[0], c[1], z0, c[2] - c[0], c[3] - c[1], h)
+
+
+def shield_keepouts(g, tub):
+    """Everything the cup walls/floors must stay clear of, other than the GPS bosses."""
+    p = P
+    gap, z = p["gps_sh_gap"], g.ztop
+    f = p["fit"]
+    out = [tub]
+    # the lid's locating lip (a band just inside the tub walls)
+    band = box(-5, -5, z - p["lip_h"] - gap, g.ix + 10, g.iy + 10, p["lip_h"] + gap + 2).cut(
+        box(f + p["lip_t"] + gap, f + p["lip_t"] + gap, z - p["lip_h"] - 5,
+            g.ix - 2 * (f + p["lip_t"] + gap), g.iy - 2 * (f + p["lip_t"] + gap), p["lip_h"] + 10))
+    out.append(band)
+    # the 1/4"-20 nut boss under the lid
+    nx, ny = g.nut_pos
+    boss_h = p["nut_h"] - p["lid_t"] + p["nut_ceiling"]
+    out.append(cyl(nx, ny, z - boss_h - gap, p["nut_boss_d"] + 2 * gap, boss_h + gap + 2))
+    # the tub's lid screw columns (tapered undersides reach about one radius lower)
+    br, bh = p["lid_boss_r"], p["lid_boss_h"]
+    for bx, by in g.lid_bosses:
+        out.append(boss_footprint(g, bx, by, br, gap, z - bh - br - gap, bh + br + gap + 2))
+    # stand-ins of everything below: camera parts by gps_cam_gap, the rest by gps_clear
+    for n, s in make_ghosts(g).items():
+        if n.startswith("gps_") or n == "nut_1_4_20":
+            continue
+        c = p["gps_cam_gap"] if n.startswith("cam_") else p["gps_clear"]
+        bb = s.BoundingBox()
+        out.append(box(bb.xmin - c, bb.ymin - c, bb.zmin - c, bb.xlen + 2 * c, bb.ylen + 2 * c, bb.zlen + 2 * c))
+    return out
+
+
+def make_gps_shields(g, tub):
+    """Board cup + antenna cup. Each is a bracket (same ears, ring/plate and posts) plus a
+    floor and four walls that wrap its pocket up to just under the lid. Trimmed clear of the lid,
+    the tub and every stand-in; the ears, rings and posts are never trimmed."""
+    p = P
+    t, rw, f = p["gps_br_t"], p["gps_br_ring"], p["gps_fit"]
+    pt = p["gps_pocket"][0]
+    gap, wt = p["gps_sh_gap"], p["gps_sh_wall"]
+    ztop = g.ztop
+    wall_top = ztop - p["gps_sh_top"]
+    keep = shield_keepouts(g, tub)
+    rb = max(p["gps_ear"], p["gps_boss_d"]) / 2 + gap
+    ears = {"brd": [(e, g.gps_brd_z - t) for e in g.gps_brd_ears],
+            "ant": [(e, g.gps_ant_z - p["gps_sh_cable"] - p["gps_sh_floor"]) for e in g.gps_ant_ears]}
+
+    def cup(name, cav, zf, floor_t, core):
+        inner = _grow(cav, pt + gap)
+        outer = _grow(inner, wt)
+        ext = fuse(_rect(outer, zf, floor_t), _rect(outer, zf, wall_top - zf).cut(_rect(inner, zf - 1, wall_top - zf + 2)))
+        cuts = list(keep)
+        for k, lst in ears.items():
+            for (ex, ey), ze in lst:
+                if k == name:   # own boss: clear it above the ear
+                    zb = g.gps_brd_z if k == "brd" else g.gps_ant_z
+                    cuts.append(cyl(ex, ey, zb, p["gps_boss_d"] + 2 * gap, ztop - zb + 1))
+                else:           # the other cup's ear + boss
+                    cuts.append(cyl(ex, ey, ze - gap, 2 * rb, ztop - ze + gap + 1))
+        ext = cut(ext, *cuts)
+        return fuse(ext, *core), inner, outer
+
+    # board cup: the board bracket with its plate filled in
+    x0, y0, x1, y1 = cav = g.gps_brd_cav
+    zp = g.gps_brd_z - t
+    bl, bw, bh = p["gps_board"]
+    pc = p["gps_br_post"]
+    ph = (ztop - 1.6) - g.gps_brd_z
+    posts = [box(px, py, g.gps_brd_z - 0.1, pc, pc, ph + 0.1)
+             for px in (x0 + f, x0 + f + bl - pc) for py in (y0 + f, y0 + f + bw - pc)]
+    core = [box(x0 + 0.3, y0 + 0.3, zp, x1 - x0 - 0.6, y1 - y0 - 0.6, t), *posts, *_ears(zp, t, cav, g.gps_brd_ears)]
+    brd, bi, bo = cup("brd", cav, zp, t, core)
+    cy = (y0 + y1) / 2
+    lo, lw, lh = p["gps_sh_lug"]
+    ly = bi[1] + lw / 2 + 0.5      # ground lug: rear end of the left wall, clear of the wire slot
+    lug = fuse(box(bo[0] - lo + lw / 2, ly - lw / 2, zp, lo - lw / 2 + 0.5, lw, t), cyl(bo[0] - lo + lw / 2, ly, zp, lw, t))
+    brd = fuse(brd, lug)
+    brd = cut(brd,
+              # wire slot under the module's pads (left end), as wide as the cup's inside
+              box(bi[0] - 0.1, cy - 7, zp - 1, (x0 + f + rw + 0.5) - bi[0] + 0.1, 14, t + 2),
+              # u.FL cable from the antenna: notch in the right wall, above the plate
+              box(bi[2] - 0.1, cy - 4.5, g.gps_brd_z, wt + 0.3, 9, ztop),
+              cyl(bo[0] - lo + lw / 2, ly, zp - 1, lh, t + 2),
+              *_ear_holes(zp, t, g.gps_brd_ears))
+
+    # antenna cup: ring the height of the cable room on a solid floor; ears down to the floor
+    x0, y0, x1, y1 = cav = g.gps_ant_cav
+    zr = g.gps_ant_z - p["gps_sh_cable"]
+    zf = zr - p["gps_sh_floor"]
+    ring = box(x0 + 0.3, y0 + 0.3, zr - 0.1, x1 - x0 - 0.6, y1 - y0 - 0.6, p["gps_sh_cable"] + 0.1)
+    cy = (y0 + y1) / 2
+    ring = cut(ring, box(x0 + f + rw, y0 + f + rw, zr - 1, x1 - x0 - 2 * (f + rw), y1 - y0 - 2 * (f + rw), 10),
+               box(x0 - 0.5, cy - 4.5, zr, rw + f + 1, 9, 10))
+    core = [ring, *_ears(zf, g.gps_ant_z - zf, cav, g.gps_ant_ears)]
+    ant, ai, ao = cup("ant", cav, zf, p["gps_sh_floor"], core)
+    ant = cut(ant, box(ao[0] - 0.1, cy - 4.5, zr, wt + 0.3, 9, ztop),   # cable notch toward the board
+              # keep the cable room open: the ears' tabs stop at the ring
+              box(x0 + f + rw, y0 + f + rw, zr, x1 - x0 - 2 * (f + rw), y1 - y0 - 2 * (f + rw), ztop - zr),
+              box(x0 - 0.5, cy - 4.5, zr, rw + f + 1, 9, ztop - zr),
+              *_ear_holes(zf, g.gps_ant_z - zf, g.gps_ant_ears))
+    return brd, ant
+
+
+# ----------------------------------------------------------------------------
 # GPS POD (cover for the GY-GPS6MV2 board + patch antenna, on top of the lid)
 # ----------------------------------------------------------------------------
 def make_gps_pod(g):
@@ -796,8 +922,8 @@ def make_ghosts(g):
         gh["gps_parts"] = box(x0 + f + 5, y0 + f + 2, g.ztop - bh, bl - 10, bw - 4, bh - 1.6)
         x0, y0, x1, y1 = g.gps_ant_cav
         gh["gps_antenna"] = box(x0 + f, y0 + f, g.ztop - ah, al, aw, ah)
-        gh["gps_cable"] = box(x0 + f + al / 2 - 2, y0 + f + aw / 2 - 2, g.ztop - ah - p["gps_cable_room"], 4, 4,
-                              p["gps_cable_room"])
+        cr = min(p["gps_cable_room"], p["gps_sh_cable"]) if p["gps_shield"] else p["gps_cable_room"]
+        gh["gps_cable"] = box(x0 + f + al / 2 - 2, y0 + f + aw / 2 - 2, g.ztop - ah - cr, 4, 4, cr)
     if g.gps_pod:
         zt = g.ztop + p["lid_t"]
         f = p["gps_fit"]
@@ -838,7 +964,10 @@ def fit_height(g):
     def span(cav, ears):
         xs = [cav[0], cav[2]] + [e[0] - r for e in ears] + [e[0] + r for e in ears]
         return (min(xs), cav[1], max(xs), cav[3])
-    items = [(span(g.gps_ant_cav, g.gps_ant_ears), max(ah + p["gps_cable_room"], ah + p["gps_br_t"])),
+    ant_drop = max(ah + p["gps_cable_room"], ah + p["gps_br_t"])
+    if p["gps_shield"]:   # the antenna shield cup's floor
+        ant_drop = max(ant_drop, ah + p["gps_sh_cable"] + p["gps_sh_floor"])
+    items = [(span(g.gps_ant_cav, g.gps_ant_ears), ant_drop),
              (span(g.gps_brd_cav, g.gps_brd_ears), p["gps_board"][2] + p["gps_br_comp"] + p["gps_br_t"])]
     need = g.ih
     skip = ("nut_1_4_20", "gps_board", "gps_parts", "gps_antenna", "gps_cable")
@@ -928,10 +1057,13 @@ def _build(variant, outdir):
     hood, mouth = make_hood(g)
     pod = make_gps_pod(g) if g.gps_pod else None
     brackets = make_gps_brackets(g) if g.gps_in else None
+    shields = make_gps_shields(g, tub) if g.gps_in and P["gps_shield"] else None
     ghosts = make_ghosts(g)
     parts = [("tub", tub), ("lid", lid), ("hood", hood)] + ([("gps_pod", pod)] if pod else [])
     if brackets:
         parts += [("gps_board_bracket", brackets[0]), ("gps_antenna_bracket", brackets[1])]
+    if shields:   # alternatives to the brackets (never fitted together with them)
+        parts += [("gps_board_shield", shields[0]), ("gps_antenna_shield", shields[1])]
     clips = {t: make_visor_clip(g, t) for t in P["visor_sizes"]}
 
     # fit check: every stand-in vs every printed part
@@ -947,7 +1079,11 @@ def _build(variant, outdir):
             if v > 0.5:
                 report.append(f"  CLASH {gn} x {pn}: {v:.1f} mm3")
     # printed parts that go together must not overlap (e.g. the lid's lip vs the tub's screw columns)
-    for (an, a_), (bn, b_) in [(("lid", lid), ("tub", tub))] + [(("lid", lid), x) for x in parts if x[0].startswith("gps_")]:
+    pairs = [(("lid", lid), ("tub", tub))] + [(("lid", lid), x) for x in parts if x[0].startswith("gps_")]
+    if shields:
+        pairs += [(x, ("tub", tub)) for x in parts if x[0].endswith("_shield")]
+        pairs += [(("gps_board_shield", shields[0]), ("gps_antenna_shield", shields[1]))]
+    for (an, a_), (bn, b_) in pairs:
         v = a_.intersect(b_).Volume()
         if v > 0.05:
             report.append(f"  CLASH {an} x {bn}: {v:.1f} mm3")
@@ -987,6 +1123,10 @@ def _build(variant, outdir):
         for n, s_ in (("gps_board_bracket", brackets[0]), ("gps_antenna_bracket", brackets[1])):
             cq.exporters.export(cq.Workplane(obj=to_bed(s_)), os.path.join(outdir, "stl", f"{n}.stl"),
                                 tolerance=0.02, angularTolerance=0.1)
+    if shields:   # print as installed: floor on the bed, walls up (trimmed per variant, so one pair each)
+        for n, s_ in (("gps_board_shield", shields[0]), ("gps_antenna_shield", shields[1])):
+            cq.exporters.export(cq.Workplane(obj=to_bed(s_)), os.path.join(sd, f"{n}_{variant}.stl"),
+                                tolerance=0.02, angularTolerance=0.1)
     if pod:   # one pod fits every variant (same lid footprint); roof on the bed
         cq.exporters.export(cq.Workplane(obj=to_bed(pod, ((1, 0, 0), 180))), os.path.join(outdir, "stl", "gps_pod.stl"),
                             tolerance=0.02, angularTolerance=0.1)
@@ -1019,6 +1159,8 @@ def _build(variant, outdir):
     bb = fuse(*[s for _, s in parts]).BoundingBox()
     return dict(variant=variant, outer=(g.ox, g.oy, g.ztop + P["lid_t"]), nut=g.nut_pos,
                 gps_back=getattr(g, "gps_back", None), cam_gap=cam_gap(g) if g.gps_in else None,
+                shield_gap=(min(c.distance(s) for k, c in ghosts.items() if k.startswith("cam_") for s in shields)
+                            if shields else None),
                 overall=(bb.xlen, bb.ylen, bb.zlen), inner=(g.ix, g.iy, g.ih),
                 hood_mouth=mouth, clashes=report,
                 vol={n: s.Volume() for n, s in parts})
@@ -1035,7 +1177,8 @@ if __name__ == "__main__":
               f"with hood {r['overall'][0]:.1f} x {r['overall'][1]:.1f} x {r['overall'][2]:.1f} mm, "
               f"inside {r['inner'][0]:.1f} x {r['inner'][1]:.1f} x {r['inner'][2]:.1f}, nut at {r['nut'][0]:.1f}, {r['nut'][1]:.1f}"
               + (f", GPS {r['gps_back']:.1f} mm back from the front, {r['cam_gap']:.1f} mm from the camera"
-                 if r["gps_back"] is not None else ""))
+                 if r["gps_back"] is not None else "")
+              + (f", shield cups {r['shield_gap']:.1f} mm from the camera" if r["shield_gap"] is not None else ""))
         print(f"   hood mouth {r['hood_mouth'][0]:.1f} x {r['hood_mouth'][1]:.1f} mm; volumes (cm3): "
               + ", ".join(f"{k} {v/1000:.1f}" for k, v in r["vol"].items()))
         print("   fit check: " + ("OK, no clashes" if not r["clashes"] else "\n" + "\n".join(r["clashes"])))
