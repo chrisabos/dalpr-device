@@ -15,6 +15,7 @@ A case for the dash ALPR MVP: **Raspberry Pi 5 + Active Cooler** and **Camera Mo
 | `stl/mvp/tub_mvp.stl` | 1 | Main body. **Use this one now** (Pi 5 + cooler). 95.8 x 76.8 x 35 mm |
 | `stl/mvp/lid_mvp.stl` | 1 | Lid with the 1/4"-20 nut pocket. It is already flipped so the top face goes on the bed |
 | `stl/gps_board_bracket.stl` + `stl/gps_antenna_bracket.stl` | 1 each | Clamp the GPS board and its antenna up against the lid. Flat, print as they are (posts up). Same for every variant. ASA |
+| `stl/<variant>/gps_board_shield_<variant>.stl` + `gps_antenna_shield_<variant>.stl` | 1 each, optional | **GPS shield cups**: print these **instead of** the two brackets if the GPS struggles to lock. They clamp the board and antenna the same way, but each has a solid floor and walls, so the GPS sits in a closed tray between it and the Pi and camera. Cover the outside in copper tape and ground it. Use the pair for your variant (`pi4` for a Pi 4 box). They fit the lid and tub you already printed. See [GPS shield](#gps-shield-optional) |
 | `stl/<variant>/visor_clip_25mm.stl` (or `_20mm` / `_30mm`) | 1, optional | **Sun-visor mount** instead of the windshield suction mount. Pick the size closest to your visor's thickness. Print on its side, as the file is laid out. See [Visor mount](#visor-mount) |
 | `stl/hood.stl` | 1 | Anti-glare camera hood. Print the flange side down. Use black filament |
 | `stl/pi4/tub_pi4.stl` + `lid_pi4.stl` | 1 each | **Pi 4 instead of Pi 5.** Same footprint, 40 mm tall by default. Uses the same `hood.stl` |
@@ -30,6 +31,29 @@ The assembled MVP box is 96 x 77 x 38 mm (5 mm taller than before, to make room 
 - The hood is unchanged.
 
 **Status light (Dec 2026):** the tub's rear wall has a 5.2 mm round hole for a 5 mm RGB LED, centred over the USB-C opening and half way between its top and the lid. That's the side you see from the driver's seat. Change it with `led_hole` (0 = no hole) and `led_xz`. **Already printed your tub?** You don't need to reprint it: drill a 5 mm hole in the rear wall, centred over the USB-C opening, 24 mm up from the bottom of the box on the `pi4` tub (23 mm on `mvp`; about 10 mm above the top edge of the USB-C opening).
+
+## GPS shield (optional)
+
+![GPS shield cups](renders/gps_shield.png)
+
+If the GPS won't lock, or `cgps -s` shows satellites with weak signal (SNR in the teens or lower) while the camera is running, the Pi and the camera ribbon may be drowning out the satellites. The Pi 4's USB 3.0 ports and the CSI ribbon both put out noise near the GPS frequency (1575 MHz). The fix is a grounded metal screen **between** the GPS and the Pi, with the antenna's sky face left open.
+
+The **shield cups** are the two GPS brackets with a solid floor and walls added. They use the same bosses under the lid, so the lid and tub you already printed don't change. Every variant builds them and checks them against the lid, the tub and every stand-in, and none clash. They're trimmed where they would hit something: the lid's lip and screw columns, the 1/4"-20 nut boss, and a 3 mm (`gps_cam_gap`) space round the camera. So some walls have notches or are lower in places, more so on the HQ variants.
+
+- **Board cup:** the board bracket's ring is filled in as a solid 2 mm floor, 0.5 mm below the module's parts. Same 4 corner posts. Walls go up to 0.4 mm under the lid, outside the lid's locating pocket. A **slot at the left end** lets the 4 GPS wires out, a **notch in the right wall** lets the antenna cable in, and there's a **ground lug** with a 2.4 mm hole at the rear left.
+- **Antenna cup:** a solid floor under the antenna, with 1.8 mm of room for the u.FL cable between the floor and the antenna's back (it was 3 mm with the open bracket). The ring that clamps the antenna sits on the floor, with the same notch for the cable. Walls go up the antenna's sides and stop below its top face, so they don't block the sky. The window in the lid is unchanged.
+
+**Copper tape:** cover the **outside only**: the underside of both floors and the outer faces of the walls. Don't put tape inside the cups. The board's parts sit 0.5 mm above the floor, and copper there could short them. Overlap the pieces by a few millimetres and press the seams down hard. If your tape's adhesive isn't conductive, put a dab of solder across each seam. Run one strip across from one cup's floor to the other, so both cups are joined. Wrap the tape round the edges of the wire slot and keep it 1-2 mm back from the wires' solder joints. Keep tape off the lid and away from the sky window.
+
+**Ground wire:** cut a female jumper wire to about 15 cm. Push the stripped end through the lug's hole, fold it flat, and solder it to the tape on the lug (copper tape takes solder easily). Plug it onto a **free GND pin: pin 20** (pin 6 is the GPS and pin 9 is the status LED; 25, 30, 34 and 39 are also GND).
+
+**Fitting:** same as step 4 of the assembly below, but with the cups instead of the brackets. The antenna goes in its pocket and the antenna cup goes over it, with the cable coming out through the ring's notch and the wall notch toward the board. Then the module goes in its pocket and the board cup goes over it, with the wires down through the slot and the cable in through the right-hand notch. Use 2 x M2.5 x 10 for the antenna cup and 2 x M2.5 x 8 for the board cup.
+
+**Check it** with a multimeter before you close the lid. You should get a beep between the tape on each cup and the ground wire's pin, and **no** beep between the tape and any of the 4 GPS wires.
+
+**Test it:** run `cgps -s` with the lid on, the camera running (`sudo systemctl start alpr-device`) and the box under open sky. Then compare satellites seen and used, and their SNR, with the shield and without it (the plain brackets). To check whether the Pi is to blame at all, compare `cgps -s` with the service running and with it stopped (`sudo systemctl stop alpr-device`). Print the cups in the same material as the box (ASA or PETG). They print as they are, floor down, with no supports.
+
+Set `gps_shield=False` to stop building them. You can also tune `gps_sh_wall`, `gps_sh_floor`, `gps_sh_cable` (cable room under the antenna), `gps_sh_gap` and `gps_sh_lug`.
 
 ## Print settings
 
@@ -55,6 +79,8 @@ Print orientation is already set in the STLs, so just drop them on the bed. Ever
 | 4 | M2.5 x 6 mm screws | Pi onto the floor standoffs (they thread straight into the plastic) |
 | 4 | M2 x 5 mm self-tapping screws | Camera Module 3 onto the front-wall standoffs |
 | 6 | M2.5 x 8 mm screws | 2 for the hood through the front wall, 4 for the GPS brackets (they thread into bosses under the lid) |
+| (4) | M2.5 x 10 mm screws | Only with the GPS shield cups: the antenna cup's 2 ears are 3 mm thick, so 10 mm screws get the same thread as before (8 mm still hold with 5 mm of thread). The board cup uses the 8 mm screws, like the bracket |
+| (1) | Copper foil tape with conductive adhesive, 10-25 mm wide, about 1 m | Only with the GPS shield cups |
 | 4 | M3 x 8 mm countersunk (flat-head) screws | Lid onto the tub |
 | 1 | 1/4"-20 hex nut (7/16" across flats) | Captive in the lid, for the suction mount or the visor clip |
 | 1 | 1/4"-20 x 1/2" flat-head (countersunk) screw | Visor clip only. Not in the metric screw kit: any hardware store has it |
@@ -158,7 +184,7 @@ python3 enclosure.py --set fit=0.4 --set usb_a_cut="(18,10)"   # quick overrides
 python3 render.py build/mvp renders        # previews (needs vtk; on headless Linux: apt install libosmesa6)
 ```
 
-Each build checks that the lid seats on the tub without touching it (lip vs screw columns) and checks 3D stand-ins of the Pi 5, its ports, the Active Cooler, the AI HAT+, the camera board and lens (Camera Module 3, the M12 holder and barrel, or the HQ mount and C-mount lens), the nut, and the GPS module and antenna against every printed part and reports any clash. With the GPS inside, each build also picks the lowest box height that keeps the module and antenna clear of everything below them, then places the GPS parts so they stay at least 3 mm (`gps_cam_gap`) from the camera (3.1 mm in every variant, 4.2 mm in `hat`). All seven variants (mvp, hat, m12, hq, pi4, pi4_m12, pi4_hq) currently report **no clashes**. The Pi 4 stand-ins add the audio jack, the camera connector and a 30 x 30 mm fan block of height `cooler_h` over the SoC. The stand-in dimensions come from published drawings, not measured boards, so **do a quick test print first**. Print just the bottom 10 mm of the tub (stop the print early) to check the standoff hole pattern, the USB-C and microSD positions and the finger notch against your actual Pi before you commit to the full print.
+Each build checks that the lid seats on the tub without touching it (lip vs screw columns) and checks 3D stand-ins of the Pi 5, its ports, the Active Cooler, the AI HAT+, the camera board and lens (Camera Module 3, the M12 holder and barrel, or the HQ mount and C-mount lens), the nut, and the GPS module and antenna against every printed part and reports any clash. With the GPS inside, each build also picks the lowest box height that keeps the module and antenna clear of everything below them, then places the GPS parts so they stay at least 3 mm (`gps_cam_gap`) from the camera (3.1 mm in every variant, 4.2 mm in `hat`). The optional GPS shield cups are checked the same way, against the lid, the tub, each other and every stand-in. They stay 3 mm or more from the camera (3.0 mm in every variant, 3.2 mm in `hat`) and don't change the box height. All seven variants (mvp, hat, m12, hq, pi4, pi4_m12, pi4_hq) currently report **no clashes**. The Pi 4 stand-ins add the audio jack, the camera connector and a 30 x 30 mm fan block of height `cooler_h` over the SoC. The stand-in dimensions come from published drawings, not measured boards, so **do a quick test print first**. Print just the bottom 10 mm of the tub (stop the print early) to check the standoff hole pattern, the USB-C and microSD positions and the finger notch against your actual Pi before you commit to the full print.
 
 Likely tweaks once the parts arrive:
 - `fit` (lid lip clearance): raise it to 0.4 if the lid is tight on your printer.

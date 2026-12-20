@@ -135,6 +135,23 @@ def main(bd, out):
         shot(actor(f("lid"), SHELL) + gps_gh(-12) + brackets(-30), -40, 30,
              f"{v.upper()}: GPS brackets (lowered): 4 x M2.5 x 8 into the lid",
              os.path.join(out, f"{v}_gps_brackets.png"))
+    if has_gps and not has_pod and os.path.exists(f("gps_board_shield")):
+        CU = (0.80, 0.45, 0.25)   # copper, as they look once taped
+        def shields(dz=0.0):
+            return sum((actor(f(n), CU, (0, 0, dz)) for n in ("gps_board_shield", "gps_antenna_shield")), [])
+        below = gh(skip=[g[6:] for g in ghosts if g[6:] in GPS or g[6:] == "nut_1_4_20"])
+        shot(actor(f("lid"), SHELL) + gps_gh(0) + shields(), -50, 25,
+             f"{v.upper()}: GPS shield cups fitted (instead of the brackets), lid upside down",
+             os.path.join(out, f"{v}_gps_shield.png"))
+        shot(actor(f("lid"), SHELL) + gps_gh(-14) + shields(-34), -38, 30,
+             f"{v.upper()}: GPS shield cups lowered: same 4 x M2.5 screws into the lid",
+             os.path.join(out, f"{v}_gps_shield_exploded.png"))
+        shot(translucent(actor(f("tub"), SHELL, edges=False), 0.25) + below + shields() + gps_gh(0)
+             + translucent(actor(f("lid"), SHELL, edges=False), 0.25), 12, 30,
+             f"{v.upper()}: shield cups between the GPS and the Pi/camera (lid + tub see-through)",
+             os.path.join(out, f"{v}_gps_shield_xray.png"))
+        shot(shields(), 50, 210, f"{v.upper()}: shield cups from above - open to the sky window, wire slot, ground lug",
+             os.path.join(out, f"{v}_gps_shield_cups.png"))
     if has_gps and not has_pod:
         shot(actor(f("lid"), SHELL), 70, 20, f"{v.upper()}: lid top - sky window over the GPS antenna",
              os.path.join(out, f"{v}_lid_top.png"))
@@ -151,7 +168,8 @@ def montages(rd):
               "pi4_overview": ["pi4_front", "pi4_rear", "pi4_inside", "pi4_exploded"],
               "camera_upgrades": ["m12_front", "m12_inside", "hq_front", "hq_inside"],
               "gps_inside": ["mvp_front", "mvp_lid_underside", "mvp_gps_brackets", "mvp_exploded"],
-              "visor_mount": ["pi4_visor_side", "pi4_visor_front", "pi4_visor_clip", "pi4_front"]}
+              "visor_mount": ["pi4_visor_side", "pi4_visor_front", "pi4_visor_clip", "pi4_front"],
+              "gps_shield": ["pi4_gps_shield", "pi4_gps_shield_exploded", "pi4_gps_shield_xray", "pi4_gps_shield_cups"]}
     for name, tiles in sheets.items():
         out = Image.new("RGB", (1100, 900), "white")
         for i, t in enumerate(tiles):
