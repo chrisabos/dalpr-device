@@ -12,6 +12,28 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 DEFAULT_HOME = Path(os.environ.get("ALPR_HOME", Path.home() / ".alpr-device"))
+# Where an installed Pi keeps its key, queue and settings (alpr-device.service sets ALPR_HOME to it).
+SERVICE_HOME = Path("/var/lib/alpr-device")
+
+
+def stray_home(home: str | os.PathLike) -> str | None:
+    """Why saving a key in ``home`` would go unseen by the service, or None if it's fine.
+
+    On an installed Pi the service reads only SERVICE_HOME. Pairing from a shell without
+    ALPR_HOME (e.g. plain ``python -m device pair`` instead of ``dalpr pair``) would save the key in
+    ~/.alpr-device, the portal would say paired, and the camera would keep blinking "not paired".
+    Setting ALPR_HOME on purpose (a laptop, a test) is always allowed."""
+    if "ALPR_HOME" in os.environ or not SERVICE_HOME.is_dir():
+        return None
+    try:
+        if Path(home).resolve() == SERVICE_HOME.resolve():
+            return None
+    except OSError:
+        pass
+    return (f"this camera is installed as a service, which keeps its key in {SERVICE_HOME}, but this "
+            f"command would save it in {home}, where the service never looks.\n"
+            f"Run it with the dalpr command instead (e.g. `dalpr pair`), which runs as the alpr user "
+            f"with the right folder. To save it in {home} anyway, set ALPR_HOME={home}.")
 
 # States where this product does not collect at all. The device refuses to record
 # there; the backend should carry the same list in its jurisdiction rules file.

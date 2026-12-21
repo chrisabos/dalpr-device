@@ -229,6 +229,7 @@ queue and camera key are never touched. Details: [UPDATES.md](UPDATES.md).
 | `ImportError` or a numpy error when the camera starts | The venv's own numpy clashes with the one `python3-picamera2` was built for. `sudo /opt/alpr-device/.venv/bin/pip uninstall -y numpy` so the system numpy is used. |
 | LED never lights | Run `dalpr led-test --colors`: it lights red, green, blue and white in turn. Nothing at all: the common (longest) leg isn't on pin 9, or it's a common-anode LED (set `led_common_anode`). |
 | One colour missing, or the colours are wrong | A loose leg, or two colour legs swapped. `led-test --colors` names each colour as it lights it; move the wires to match, or set `led_rgb_pins` [red, green, blue]. |
+| Paired in the portal ("waiting on first upload"), but the LED still blinks blue | The key was saved where the service doesn't look, usually by a pair command run without `dalpr`. Check `sudo ls /var/lib/alpr-device/api_key`. If it's missing and `~/.alpr-device/api_key` exists, move it: `sudo install -o alpr -g alpr -m 600 ~/.alpr-device/api_key ~/.alpr-device/config.json /var/lib/alpr-device/ && sudo systemctl restart alpr-device`. Current versions of `pair` refuse to save it in the wrong place. |
 | Plates are seen but rarely confirmed | Aim. Park 5 m behind a car and follow step 2 of [FIELD_TEST.md](FIELD_TEST.md); tilt the camera down a little. |
 | GPS fix takes many minutes every time | The module's backup battery charges while powered; after a few days unpowered it's a cold start again. If HDOP stays above 2 under open sky, the Pi's noise may be the cause; see [HARDWARE.md](HARDWARE.md#first-fix). |
 
@@ -249,6 +250,12 @@ sudo apt update && sudo apt install -y python3-venv python3-picamera2 python3-gp
 
 # Turn on the GPIO serial port for the GPS (and turn off the login console on it), then reboot.
 sudo raspi-config nonint do_serial_cons 1 && sudo raspi-config nonint do_serial_hw 0
+
+# Camera Module 3: move its link frequency off the GPS band. At the default (450 MHz) the camera
+# jams the GPS: no lock while it runs. 447 MHz fixed it on the first build.
+# See HARDWARE.md, "GPS and camera noise". (Pi 5 with the camera on CAM0: add ,cam0 to that line.)
+sudo sed -i 's/^camera_auto_detect=1/camera_auto_detect=0/' /boot/firmware/config.txt
+grep -q '^dtoverlay=imx708' /boot/firmware/config.txt || echo 'dtoverlay=imx708,link-frequency=447000000' | sudo tee -a /boot/firmware/config.txt
 sudo reboot
 ```
 
@@ -261,6 +268,8 @@ sudo sed -i "s|^DEVICES=.*|DEVICES=\"$GPS_PORT\"|; s|^GPSD_OPTIONS=.*|GPSD_OPTIO
 echo 'refclock SHM 0 refid GPS precision 1e-1 offset 0.1 delay 0.2' | sudo tee /etc/chrony/conf.d/gps.conf
 echo 'makestep 1 -1' | sudo tee -a /etc/chrony/conf.d/gps.conf
 sudo systemctl enable --now gpsd chrony
+sudo systemctl restart gpsd
+grep '^DEVICES' /etc/default/gpsd   # should name the port above; if not, the sed didn't match: edit the file
 
 # The software: each version goes in /opt/alpr-device/releases/<version>, and "current" points
 # at the one in use (the automatic updater switches it later). It runs as its own user, "alpr".
@@ -273,9 +282,10 @@ sudo ln -sfn releases/$VER /opt/alpr-device/current
 sudo python3 -m venv --system-site-packages /opt/alpr-device/.venv
 sudo /opt/alpr-device/.venv/bin/pip install -r /opt/alpr-device/current/requirements.txt
 
-# A shortcut, "dalpr", for running the device's commands as the alpr user.
-echo "alias dalpr='sudo -u alpr env ALPR_HOME=/var/lib/alpr-device LG_WD=/var/lib/alpr-device PYTHONPATH=/opt/alpr-device/current /opt/alpr-device/.venv/bin/python -m device'" >> ~/.bashrc
-source ~/.bashrc
+# The "dalpr" command: runs the device's commands as the alpr user, in the service's folder.
+# Always use it (dalpr pair, dalpr status, ...): a plain `python -m device pair` would save the key
+# where the service can't see it, and the camera would keep blinking blue.
+sudo install -m 755 /opt/alpr-device/current/deploy/dalpr /usr/local/bin/dalpr
 
 # Keep logs across reboots, so you can see what happened on a drive.
 sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald
@@ -292,7 +302,7 @@ rpicam-hello --list-cameras        # should list imx708
 ```
 
 More detail on each step: [HARDWARE.md, Pi setup](HARDWARE.md#pi-setup). The rest of this guide uses the `dalpr` shortcut;
-without it, `dalpr drives` is `sudo -u alpr env ALPR_HOME=/var/lib/alpr-device PYTHONPATH=/opt/alpr-device/current /opt/alpr-device/.venv/bin/python -m device drives`.
+it's a small script in `/usr/local/bin/dalpr` (from [deploy/dalpr](../deploy/dalpr)), so it works in any new SSH window.
 ### Get a GPS fix
 
 Take the device outside (or put it on a windowsill with a clear view of the sky) and run:

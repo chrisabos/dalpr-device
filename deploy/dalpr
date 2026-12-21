@@ -1,0 +1,13 @@
+#!/bin/sh
+# dalpr: the camera's commands, run the way the service runs them: as the alpr user, with its
+# folder (/var/lib/alpr-device) and the installed version. Installed as /usr/local/bin/dalpr, so it
+# works in any shell right away (an alias in ~/.bashrc only works after `source ~/.bashrc`, and a
+# `dalpr pair` run before that saved the key where the service never looks).
+#   dalpr pair --backend https://dalpr.com     dalpr status     dalpr drives     dalpr gps-check
+# `dalpr update` runs the updater as root instead (see docs/UPDATES.md).
+cd /var/lib/alpr-device 2>/dev/null || cd /
+if [ "$1" = "update" ]; then
+	exec sudo env PYTHONPATH=/opt/alpr-device/current /opt/alpr-device/.venv/bin/python -m device "$@"
+fi
+exec sudo -u alpr env ALPR_HOME=/var/lib/alpr-device LG_WD=/var/lib/alpr-device \
+	PYTHONPATH=/opt/alpr-device/current /opt/alpr-device/.venv/bin/python -m device "$@"
