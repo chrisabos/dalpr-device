@@ -170,6 +170,7 @@ sudo -u alpr env ALPR_HOME=/var/lib/alpr-device /opt/alpr-device/.venv/bin/pytho
   --backend https://<network server address> --email you@example.com
 # GPS check: prints satellites and fix every 5 s, then what's wrong if there's no fix.
 sudo -u alpr /opt/alpr-device/.venv/bin/python -m device gps-check   # through gpsd, as the service uses it
+sudo -u alpr /opt/alpr-device/.venv/bin/python -m device gps-noise   # does the camera jam the GPS? (see "GPS and camera noise")
 sudo cp deploy/alpr-device.service /etc/systemd/system/ && sudo systemctl enable --now alpr-device
 journalctl -u alpr-device -f
 ```
@@ -297,6 +298,47 @@ Antenna placement: the antenna is inside the box, next to the Pi, looking up thr
 in the lid. That works for a dash unit, but the Pi's own electronics put out some radio noise,
 so if fixes are slow or HDOP stays above 2 with a clear sky, move the antenna out: if its cable
 reaches, sit it on top of the lid over the window, or rebuild the enclosure with `gps="'pod'"`.
+
+### GPS and camera noise
+
+If `cgps` shows a fix within seconds with the service stopped, but with the service running it
+sees satellites at low signal (SNR under about 25) and uses none, the camera is jamming the GPS.
+The Camera Module 3 sends its pictures down the ribbon cable at about 900 Mbit/s, and that puts out
+radio noise near the GPS frequency (1575 MHz). Measured on the first build (Dec 2026): the strongest
+satellites dropped from 34-36 dB-Hz to 16-24, and the receiver used 0 of them.
+
+Measure it (outside, clear sky, service stopped; takes 3 minutes):
+
+```bash
+sudo systemctl stop alpr-device
+cd /opt/alpr-device/current && sudo -u alpr env ALPR_HOME=/var/lib/alpr-device \
+  /opt/alpr-device/.venv/bin/python -m device gps-noise
+sudo systemctl start alpr-device
+```
+
+It reports the signal with the camera off, on, then off again, and says what's wrong. A drop of
+6 dB or more is the camera. Under 3 dB is fine.
+
+What the software does (0.12.0): with no lock, the service stops the camera and waits for one,
+up to 90 s at start-up and up to 30 s whenever the lock has been gone for 2 minutes
+(`gps_quiet_start_s`, `gps_quiet_s`, `gps_quiet_after_s`; 0 turns each off). Finding satellites
+takes about 14 dB more signal than keeping them, so a receiver that locks with the camera off often
+holds the lock once the camera is back on. That gets a lock, but it doesn't remove the noise: fix
+the hardware too, trying these in order and running `gps-noise` after each.
+
+1. **Move the camera's link frequency.** Free, one line. In `/boot/firmware/config.txt` change
+   `camera_auto_detect=1` to `camera_auto_detect=0` and add
+   `dtoverlay=imx708,link-frequency=447000000`, then reboot. If it doesn't help, try `453000000`.
+   (450000000 is the default.) This moves the noise, so it helps only if it lands out of the GPS band.
+2. **Keep the ribbon away from the antenna.** Route the camera ribbon along the far side of the
+   box from the GPS, and never under or next to the antenna or the GPS board.
+3. **Shield the ribbon.** Wrap the camera ribbon in copper tape over a layer of Kapton or
+   electrical tape (the tape must not touch the contacts), and ground the copper to a GND pin.
+   A clip-on ferrite on the ribbon near the Pi helps too.
+4. **Give the antenna a ground plane.** The ceramic patch wants a metal sheet under it, about
+   50 x 50 mm. The printed shield cups (`gps_shield`) with copper tape do this and also block the Pi.
+5. **Move the antenna out.** An active GPS antenna on a cable (u.FL/IPEX plug, about $8) on
+   the dash, 30 cm or more from the camera, fixes it however noisy the box is.
 
 Optional, untested: set the receiver's "automotive" motion model, which smooths position at
 speed, and save it to the module's memory: `ubxtool -P 14 -p MODEL,4` then `ubxtool -P 14 -p SAVE`

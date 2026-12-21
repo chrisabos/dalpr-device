@@ -246,6 +246,10 @@ class GpsdGps(GpsSource):
         self._hdop: float | None = None
         self.sats_used: int | None = None
         self.sats_in_view: int | None = None
+        # Signal strength (dB-Hz) of the 4 strongest satellites in the last SKY report, and how many
+        # SKY/TPV reports gpsd has sent. `gps-noise` compares these with the camera off and on.
+        self.snr_top4: float | None = None
+        self.reports = 0
         self.devices: list[str] = []
         self._stop = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -258,6 +262,8 @@ class GpsdGps(GpsSource):
         except ValueError:
             return None
         cls = msg.get("class")
+        if cls in ("SKY", "TPV"):
+            self.reports = getattr(self, "reports", 0) + 1
         if cls == "DEVICES":
             self.devices = [d.get("path", "?") for d in msg.get("devices", [])]
         elif cls == "SKY":
@@ -267,6 +273,8 @@ class GpsdGps(GpsSource):
             if isinstance(sats, list):
                 self.sats_in_view = len(sats)
                 self.sats_used = sum(1 for x in sats if x.get("used"))
+                ss = sorted((float(x["ss"]) for x in sats if isinstance(x.get("ss"), (int, float))), reverse=True)
+                self.snr_top4 = round(sum(ss[:4]) / len(ss[:4]), 1) if ss else 0.0
             else:
                 self.sats_in_view = msg.get("nSat", getattr(self, "sats_in_view", None))
                 self.sats_used = msg.get("uSat", getattr(self, "sats_used", None))

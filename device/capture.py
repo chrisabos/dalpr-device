@@ -189,5 +189,12 @@ class PiCameraSource:
             if ok_to_run(now):
                 yield now, frame
 
+    def pause(self) -> None:
+        """Stop streaming (the sensor and its ribbon go quiet, so the GPS can find satellites)."""
+        self.cam.stop()
+
+    def resume(self) -> None:
+        self.cam.start()
+
     def close(self):
         self.cam.stop()

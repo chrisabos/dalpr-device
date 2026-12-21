@@ -350,10 +350,29 @@ def cmd_run(cfg, a):
                  getattr(relay, "port", "ble" if a.ble else None))
     fps_t0 = time.monotonic()
     gps_warned = 0.0
+    # No lock: stop the camera for a bit so its radio noise doesn't keep the GPS from finding satellites.
+    from .gpsquiet import QuietWindow, wait_for_lock
+    quiet = None
+    if hasattr(source, "pause") and not a.sim_gps:
+        quiet = QuietWindow(cfg.gps_quiet_start_s, cfg.gps_quiet_after_s, cfg.gps_quiet_s)
     try:
         for t, frame in source.frames():
             if stop["flag"]:
                 break
+            pause_s = quiet.due(agent.gps_locked()) if quiet else 0
+            if pause_s:
+                logging.info("no GPS lock: camera stopped for up to %.0f s so the GPS can find satellites", pause_s)
+                led.no_gps()
+                source.pause()
+                t_q = time.monotonic()
+                try:
+                    got = wait_for_lock(agent.gps_locked, pause_s, stop=lambda: stop["flag"] or park.parked())
+                finally:
+                    source.resume()
+                    quiet.done()
+                logging.info("GPS %s after %.0f s with the camera stopped; camera back on",
+                             "locked" if got else "still not locked", time.monotonic() - t_q)
+                continue
             if park.parked():
                 parked = True
                 logging.info("parked: stopped reading plates; uploading for up to %.0f s", cfg.park_upload_max_s)
@@ -453,6 +472,85 @@ def cmd_run(cfg, a):
         poweroff()
 
 
+def cmd_gps_noise(cfg, a):
+    """Is the camera jamming the GPS? Satellite signal with the camera off, on, then off again."""
+    from .capture import PiCameraSource
+    from .gps import GpsdGps
+    gps = GpsdGps()
+    cam = None
+    rows = []
+
+    def phase(name, seconds):
+        r0, t0, snrs, used = gps.reports, time.monotonic(), [], []
+        while time.monotonic() - t0 < seconds:
+            time.sleep(a.every)
+            fix = gps.latest()
+            line = {"phase": name, "t": round(time.monotonic() - t0), "sats_in_view": gps.sats_in_view,
+                    "sats_used": gps.sats_used, "snr_top4": gps.snr_top4,
+                    "fix_age_s": round(fix.age(), 1) if fix else None}
+            print(json.dumps(line))
+            if gps.snr_top4 is not None:
+                snrs.append(gps.snr_top4)
+            used.append(gps.sats_used or 0)
+        rows.append(dict(phase=name, snr=round(sum(snrs) / len(snrs), 1) if snrs else None,
+                         used=max(used) if used else 0, reports=gps.reports - r0))
+
+    try:
+        phase("camera off", a.seconds)
+        try:
+            cam = PiCameraSource(cfg)  # streams on start; frames are captured but nothing else runs
+        except Exception as e:
+            print(f"cannot open the camera: {e} (stop the service first: sudo systemctl stop alpr-device)")
+            return 1
+        stream = {"on": True}
+
+        def pump():
+            while stream["on"]:
+                cam.cam.capture_array("main")
+        import threading
+        th = threading.Thread(target=pump, daemon=True)
+        th.start()
+        phase("camera on", a.seconds)
+        stream["on"] = False
+        th.join(timeout=3)
+        cam.close()
+        cam = None
+        phase("camera off again", a.seconds)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if cam is not None:
+            cam.close()
+        gps.close()
+    print()
+    for r in rows:
+        print(f"{r['phase']:>17}: signal (4 strongest) {r['snr']} dB-Hz, most satellites used {r['used']}, "
+              f"gpsd reports {r['reports']}")
+    print(gps_noise_verdict(rows))
+    return 0
+
+
+def gps_noise_verdict(rows) -> str:
+    by = {r["phase"]: r for r in rows}
+    off, on = by.get("camera off"), by.get("camera on")
+    if not off or not on:
+        return "stopped early: run it again for the full three phases"
+    if off["reports"] == 0:
+        return "gpsd sent nothing at all: check gpsd and the wiring first (`python -m device gps-check`)"
+    if on["reports"] < off["reports"] / 2:
+        return ("gpsd went quiet with the camera on: the serial data is being lost, not the satellites. "
+                "Move the GPS to the main UART (add dtoverlay=miniuart-bt to /boot/firmware/config.txt, reboot).")
+    if off["snr"] is None or on["snr"] is None:
+        return "no satellites reported: take it outside with a clear view of the sky and run it again"
+    drop = off["snr"] - on["snr"]
+    if drop >= 6:
+        return (f"the camera costs the GPS about {drop:.0f} dB of signal: radio noise from the camera or its "
+                "ribbon cable. See 'GPS and camera noise' in docs/HARDWARE.md.")
+    return (f"the camera alone costs the GPS only {max(drop, 0):.0f} dB. If the GPS still fails while the service "
+            "runs, the noise comes from the Pi working hard (plate reading), not the camera: see 'GPS and camera "
+            "noise' in docs/HARDWARE.md.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m device")
     ap.add_argument("--config")
@@ -488,6 +586,10 @@ def main(argv=None):
     gc.add_argument("--every", type=float, default=5, help="seconds between status lines")
     gc.add_argument("--keep-going", action="store_true", help="keep printing after the first fix")
     gc.add_argument("--show-position", action="store_true", help="also print lat/lon")
+    gn = sub.add_parser("gps-noise", help="is the camera jamming the GPS? signal with the camera off, on, off "
+                        "(stop the service first)")
+    gn.add_argument("--seconds", type=float, default=60, help="length of each phase")
+    gn.add_argument("--every", type=float, default=5, help="seconds between status lines")
     lt = sub.add_parser("led-test", help="blink the status light to check its wiring")
     lt.add_argument("--colors", action="store_true", help="RGB LED: light red, green, blue and white in turn")
     lt.add_argument("--times", type=int, default=5)
@@ -520,7 +622,7 @@ def main(argv=None):
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = Config.load(a.config)
     return {"register": cmd_register, "run": cmd_run, "status": cmd_status, "sync": cmd_sync,
-            "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check,
+            "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check, "gps-noise": cmd_gps_noise,
             "led-test": cmd_led_test, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
 
 
