@@ -69,12 +69,6 @@ class Config:
     # gps_locked=false with the coordinate's age. The geofence uses that coordinate too. False =
     # don't read plates at all without a lock (the behaviour before 0.10.0).
     upload_without_gps_lock: bool = True
-    # The camera's radio noise can stop the GPS finding satellites (device/gpsquiet.py). With no
-    # lock, stop the camera and wait for one: up to gps_quiet_start_s at start-up, and up to
-    # gps_quiet_s whenever the lock has been gone for gps_quiet_after_s. 0 turns each off.
-    gps_quiet_start_s: float = 90.0
-    gps_quiet_after_s: float = 120.0
-    gps_quiet_s: float = 30.0
 
     # --- status light (see device/led.py) ---
     led_type: str = "rgb"               # "rgb": one RGB LED (colours); "single": one plain LED on led_pin; "none"

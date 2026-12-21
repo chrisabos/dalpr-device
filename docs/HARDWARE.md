@@ -323,12 +323,7 @@ sudo systemctl start alpr-device
 It reports the signal with the camera off, on, then off again, and says what's wrong. A drop of
 6 dB or more is the camera. Under 3 dB is fine.
 
-What the software does (0.12.0): with no lock, the service stops the camera and waits for one,
-up to 90 s at start-up and up to 30 s whenever the lock has been gone for 2 minutes
-(`gps_quiet_start_s`, `gps_quiet_s`, `gps_quiet_after_s`; 0 turns each off). Finding satellites
-takes about 14 dB more signal than keeping them, so a receiver that locks with the camera off often
-holds the lock once the camera is back on. That gets a lock, but it doesn't remove the noise: fix
-the hardware too, trying these in order and running `gps-noise` after each.
+Fix the hardware, trying these in order and running `gps-noise` after each.
 
 1. **Move the camera's link frequency.** Free, one line, and it fixed the first build completely
    (Dec 2026: 447 MHz, camera streaming, normal signal and fix; 453 MHz also worked, slightly weaker). The Pi setup above already does it. In `/boot/firmware/config.txt` change

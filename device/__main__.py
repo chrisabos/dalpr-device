@@ -350,29 +350,10 @@ def cmd_run(cfg, a):
                  getattr(relay, "port", "ble" if a.ble else None))
     fps_t0 = time.monotonic()
     gps_warned = 0.0
-    # No lock: stop the camera for a bit so its radio noise doesn't keep the GPS from finding satellites.
-    from .gpsquiet import QuietWindow, wait_for_lock
-    quiet = None
-    if hasattr(source, "pause") and not a.sim_gps:
-        quiet = QuietWindow(cfg.gps_quiet_start_s, cfg.gps_quiet_after_s, cfg.gps_quiet_s)
     try:
         for t, frame in source.frames():
             if stop["flag"]:
                 break
-            pause_s = quiet.due(agent.gps_locked()) if quiet else 0
-            if pause_s:
-                logging.info("no GPS lock: camera stopped for up to %.0f s so the GPS can find satellites", pause_s)
-                led.no_gps()
-                source.pause()
-                t_q = time.monotonic()
-                try:
-                    got = wait_for_lock(agent.gps_locked, pause_s, stop=lambda: stop["flag"] or park.parked())
-                finally:
-                    source.resume()
-                    quiet.done()
-                logging.info("GPS %s after %.0f s with the camera stopped; camera back on",
-                             "locked" if got else "still not locked", time.monotonic() - t_q)
-                continue
             if park.parked():
                 parked = True
                 logging.info("parked: stopped reading plates; uploading for up to %.0f s", cfg.park_upload_max_s)
