@@ -67,7 +67,7 @@ class Agent:
         # Last good fix, kept on disk so a restart without a lock still knows where it last was.
         self.last_fix_path = Path(last_fix_path) if last_fix_path else None
         self._saved = self._load_last_fix()
-        self._saved_at = 0.0
+        self._saved_at = float("-inf")  # not 0: monotonic() can be small right after boot
         self.led = led  # status LED: blinks on every confirmed plate (device/led.py)
         self.fence = geofence or Geofence(cfg.blocked_states, cfg.border_buffer_m)
         self.consensus = Consensus(cfg.min_frames, cfg.min_confidence, cfg.track_timeout_s,
