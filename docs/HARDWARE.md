@@ -331,7 +331,7 @@ holds the lock once the camera is back on. That gets a lock, but it doesn't remo
 the hardware too, trying these in order and running `gps-noise` after each.
 
 1. **Move the camera's link frequency.** Free, one line, and it fixed the first build completely
-   (Dec 2026: 447 MHz, camera streaming, normal signal and fix). The Pi setup above already does it. In `/boot/firmware/config.txt` change
+   (Dec 2026: 447 MHz, camera streaming, normal signal and fix; 453 MHz also worked, slightly weaker). The Pi setup above already does it. In `/boot/firmware/config.txt` change
    `camera_auto_detect=1` to `camera_auto_detect=0` and add
    `dtoverlay=imx708,link-frequency=447000000`, then reboot. If it doesn't help, try `453000000`.
    (450000000 is the default.) This moves the noise, so it helps only if it lands out of the GPS band.
