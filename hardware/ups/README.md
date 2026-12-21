@@ -7,7 +7,10 @@ plugs into them in this build. When the car is switched off, it keeps the Pi run
 upload and shut down cleanly. Then it cuts power completely, so the Pi boots normally on the next
 drive.
 
-Status: **circuit and fit check done, schematic and PCB not started.** Nothing here has been built.
+Status: **circuit, fit check and a drawn schematic done; KiCad schematic and PCB not started.** Nothing here has been built.
+
+Schematic (drawn with `schematic.py`, not yet a KiCad file, so no ERC):
+[sheet 1, power](ups_schematic_1_power.png) and [sheet 2, control and Pi wiring](ups_schematic_2_control.png).
 
 ## Why not a ready-made board
 
