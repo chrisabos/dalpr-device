@@ -140,6 +140,10 @@ sudo apt update && sudo apt install -y python3-venv python3-picamera2 python3-gp
 # GPS module on the GPIO serial port: hardware on, login console off (raspi-config > Interface
 # Options > Serial Port: "login shell" No, "serial port hardware" Yes). Same thing, scripted:
 sudo raspi-config nonint do_serial_cons 1 && sudo raspi-config nonint do_serial_hw 0
+# Camera Module 3: move its link frequency off the GPS band. At the default (450 MHz) the camera
+# jams the GPS (no lock while it streams); 447 MHz fixed it on the first build. See "GPS and camera noise".
+sudo sed -i 's/^camera_auto_detect=1/camera_auto_detect=0/' /boot/firmware/config.txt
+echo 'dtoverlay=imx708,link-frequency=447000000' | sudo tee -a /boot/firmware/config.txt
 sudo reboot
 # The port: Pi 5 = /dev/ttyAMA0, Pi 4 = /dev/serial0. (On a Pi 5, /dev/serial0 is the little
 # debug connector, not GPIO pins 8/10.) USB puck instead: /dev/ttyACM0.
@@ -326,7 +330,8 @@ takes about 14 dB more signal than keeping them, so a receiver that locks with t
 holds the lock once the camera is back on. That gets a lock, but it doesn't remove the noise: fix
 the hardware too, trying these in order and running `gps-noise` after each.
 
-1. **Move the camera's link frequency.** Free, one line. In `/boot/firmware/config.txt` change
+1. **Move the camera's link frequency.** Free, one line, and it fixed the first build completely
+   (Dec 2026: 447 MHz, camera streaming, normal signal and fix). The Pi setup above already does it. In `/boot/firmware/config.txt` change
    `camera_auto_detect=1` to `camera_auto_detect=0` and add
    `dtoverlay=imx708,link-frequency=447000000`, then reboot. If it doesn't help, try `453000000`.
    (450000000 is the default.) This moves the noise, so it helps only if it lands out of the GPS band.
