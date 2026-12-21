@@ -45,7 +45,17 @@ def _transports(cfg, relay=None):
     return ts
 
 
+def _check_home(cfg) -> bool:
+    from .config import stray_home
+    why = stray_home(cfg.home)
+    if why:
+        print(f"STOP: {why}", file=sys.stderr)
+    return why is None
+
+
 def cmd_register(cfg, a):
+    if not _check_home(cfg):
+        return 1
     cfg.backend_url = a.backend or cfg.backend_url
     cfg.device_id = cfg.device_id or f"dash-{uuid.uuid4().hex[:12]}"
     if a.api_key:
@@ -69,6 +79,8 @@ def cmd_pair(cfg, a):
     """Pair from the command line: the camera asks for a code, the driver types it in the portal."""
     from . import __version__
     from .setup import Backend, SetupError, hardware_id
+    if not _check_home(cfg):
+        return 1
     if cfg.read_api_key() and not a.force:
         print("already paired (use --force to pair again, e.g. to another account)")
         return 1
