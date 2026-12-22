@@ -1,7 +1,11 @@
+import sys
+import types
+
 import numpy as np
 import pytest
 
-from device.capture import GainController, crop, mean_luma, roi_pixels
+from device.capture import GainController, PiCameraSource, crop, mean_luma, roi_pixels
+from device.config import Config
 
 
 def test_roi_pixels_full_res_default():
@@ -46,3 +50,53 @@ def test_gain_steady_near_target():
 
 def test_mean_luma():
     assert mean_luma(np.full((64, 64, 3), 77, np.uint8)) == 77
+
+
+class FakePicamera2:
+    """A sensor whose picture is ``scene`` (as the sensor sees it); honours ScalerCrop."""
+    scene = None
+
+    def __init__(self):
+        self.camera_controls = {}
+        self.ctrl = {}
+
+    def create_video_configuration(self, **kw):
+        return kw
+
+    def configure(self, vc):
+        self.size = vc["main"]["size"]
+
+    def set_controls(self, c):
+        self.ctrl.update(c)
+
+    def start(self):
+        pass
+
+    def capture_array(self, _name):
+        x, y, w, h = self.ctrl["ScalerCrop"]
+        assert (w, h) == self.size
+        return self.scene[y:y + h, x:x + w]
+
+
+@pytest.fixture
+def picam(monkeypatch):
+    pytest.importorskip("cv2")
+    monkeypatch.setitem(sys.modules, "picamera2", types.SimpleNamespace(Picamera2=FakePicamera2))
+    monkeypatch.setitem(sys.modules, "libcamera", types.SimpleNamespace(Rectangle=None, controls=None))
+    return FakePicamera2
+
+
+@pytest.mark.parametrize("rotation", [180, 0])
+def test_pi_camera_frames_are_the_upright_roi(picam, monkeypatch, rotation):
+    upright = np.random.default_rng(0).integers(0, 255, (320, 640, 3), np.uint8)
+    monkeypatch.setattr(picam, "scene", upright[::-1, ::-1] if rotation else upright)
+    cfg = Config(capture_size=[640, 320], camera_rotation=rotation)
+    _, frame = next(PiCameraSource(cfg).frames())
+    x, y, w, h = roi_pixels(cfg.roi, 640, 320, align=16)
+    assert (frame == upright[y:y + h, x:x + w]).all()
+
+
+def test_camera_is_upside_down_by_default_and_odd_angles_are_refused(picam):
+    assert Config().camera_rotation == 180
+    with pytest.raises(ValueError):
+        PiCameraSource(Config(camera_rotation=90))
