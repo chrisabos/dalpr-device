@@ -85,7 +85,7 @@ whether the same car was confirmed twice without the log turning into a plate li
 | `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
 | `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
 | Many valid reads, few confirmed | reads below `min_confidence` | lower `min_confidence` a little (more OCR errors get through) |
-| Wrong plates confirmed (one character off) | single-frame reads let OCR slips through | `"min_frames": 2` or `3` (plates seen only briefly are missed) |
+| Wrong plates confirmed (one character off) | OCR slips, mostly on cars read in only one frame | `"ocr_large_model": true` (needs internet once to download; watch `fps`), or `"min_frames": 2` or `3` (plates seen only briefly are missed) |
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
 
 Change one thing per drive, so you know what helped.

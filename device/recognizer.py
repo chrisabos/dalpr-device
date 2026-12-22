@@ -6,8 +6,13 @@ Frames are processed in memory only; only ``photo.py``'s small vehicle crop is e
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
+
+LARGE_OCR_MODEL = "cct-s-v2-global-model"
 
 _NON_ALNUM = re.compile(r"[^A-Z0-9]")
 
@@ -33,11 +38,52 @@ class Recognizer:
         raise NotImplementedError
 
 
-class FastAlprRecognizer(Recognizer):
-    def __init__(self, detector_model: str, ocr_model: str, detector_conf: float = 0.4):
-        from fast_alpr import ALPR  # heavy import, only when actually used
+def mean_confidence(conf) -> float:
+    """fast-alpr gives one confidence per character, or a single number."""
+    if hasattr(conf, "__len__"):
+        return float(sum(conf) / len(conf)) if len(conf) else 0.0
+    return float(conf)
 
-        self._alpr = ALPR(detector_model=detector_model, ocr_model=ocr_model, detector_conf_thresh=detector_conf)
+
+class ColorAndRedOcr:
+    """Reads each plate crop twice, in colour and through the red channel, and keeps the surer read.
+
+    Artwork behind the characters (Georgia's peach) confuses the OCR. In the red channel orange and
+    red fade towards white while black characters stay black. Red alone is worse on states with
+    coloured characters, so it only wins when its read is a valid plate and more confident.
+    """
+
+    def __init__(self, ocr):
+        self._ocr = ocr  # a fast-alpr OCR: predict(BGR crop) -> result with .text and .confidence, or None
+
+    def predict(self, plate):
+        color = self._ocr.predict(plate)
+        red = self._ocr.predict(plate[:, :, [2, 2, 2]])  # BGR
+        return red if self._score(red) > self._score(color) else color
+
+    @staticmethod
+    def _score(result) -> float:
+        if result is None or normalize_plate(result.text) is None:
+            return -1.0
+        return mean_confidence(result.confidence)
+
+
+class FastAlprRecognizer(Recognizer):
+    def __init__(self, detector_model: str, ocr_model: str, detector_conf: float = 0.4,
+                 red_channel: bool = True, large_model: bool = False):
+        from fast_alpr import ALPR  # heavy import, only when actually used
+        from fast_alpr.default_ocr import DefaultOCR
+
+        ocr = None
+        if large_model:
+            try:
+                ocr = DefaultOCR(hub_ocr_model=LARGE_OCR_MODEL)
+            except Exception as e:  # not downloaded yet and no network: keep reading plates
+                log.warning("larger OCR model not available (%s); using %s", e, ocr_model)
+        if ocr is None:
+            ocr = DefaultOCR(hub_ocr_model=ocr_model)
+        self._alpr = ALPR(detector_model=detector_model, detector_conf_thresh=detector_conf,
+                          ocr=ColorAndRedOcr(ocr) if red_channel else ocr)
 
     def read(self, frame) -> list[PlateRead]:
         out = []
@@ -49,11 +95,8 @@ class FastAlprRecognizer(Recognizer):
             text = normalize_plate(r.ocr.text)
             if not text:
                 continue
-            conf = r.ocr.confidence
-            if isinstance(conf, (list, tuple)) or hasattr(conf, "__len__"):
-                conf = float(sum(conf) / len(conf)) if len(conf) else 0.0
             b = r.detection.bounding_box
-            out.append(PlateRead(text, float(conf), (b.x1, b.y1, b.x2, b.y2), r.ocr.region))
+            out.append(PlateRead(text, mean_confidence(r.ocr.confidence), (b.x1, b.y1, b.x2, b.y2), r.ocr.region))
         return out
 
 

@@ -154,3 +154,23 @@ def test_last_fix_survives_restart(tmp_path):
     [row] = store.all()
     assert row["gps_locked"] == 0 and (row["lat"], row["lon"]) == AUSTIN
     assert 290 <= row["gps_fix_age_s"] <= 320
+
+
+# --- voting delays the save by a moment; time and place stay those of the frame ---
+
+def test_plate_is_saved_where_it_was_read_not_where_the_vote_ended():
+    class Drive(GpsSource):
+        at = AUSTIN
+
+        def latest(self):
+            import time
+            return Fix(*self.at, at=time.monotonic(), utc=datetime.now(timezone.utc), hdop=1)
+    for first, then, expected in ((AUSTIN, LITTLE_ROCK, ["TX"]), (LITTLE_ROCK, AUSTIN, [])):
+        gps, store = Drive(), Store(":memory:")
+        agent = Agent(Config(), ScriptedRecognizer({0: [PlateRead("ABC123", 0.95)]}), gps, store)
+        gps.at = first
+        assert agent.process(None, 0.0) == []
+        gps.at = then
+        agent.flush()
+        assert [r["jurisdiction"] for r in store.all()] == expected
+        assert agent.flush() == []

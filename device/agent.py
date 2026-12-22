@@ -39,6 +39,16 @@ class Position:
     utc_now: datetime | None    # current satellite time, when this run's GPS has given one
 
 
+@dataclass(frozen=True)
+class Where:
+    """Time and place of a frame, or why a plate read in it can't be saved."""
+    why: str | None
+    gps_state: dict | None = None  # for the skip counters
+    pos: Position | None = None
+    state: str | None = None
+    when: datetime | None = None
+
+
 @dataclass
 class Counters:
     frames: int = 0
@@ -71,7 +81,8 @@ class Agent:
         self.led = led  # status LED: blinks on every confirmed plate (device/led.py)
         self.fence = geofence or Geofence(cfg.blocked_states, cfg.border_buffer_m)
         self.consensus = Consensus(cfg.min_frames, cfg.min_confidence, cfg.track_timeout_s,
-                                   photos=cfg.save_photos, photo_context=cfg.photo_context)
+                                   photos=cfg.save_photos, photo_context=cfg.photo_context,
+                                   vote_frames=cfg.vote_frames, vote_wait_s=cfg.vote_wait_s)
         self.wall_clock = wall_clock
         self.counters = Counters()
         self._fence_cache: tuple[float, float, object] | None = None
@@ -187,45 +198,61 @@ class Agent:
         self._fence_cache = (lat, lon, d)
         return d
 
+    def _where(self, utc_override: datetime | None = None) -> Where:
+        """Judge GPS, geofence and time for the frame just read."""
+        fix = self.gps.latest()
+        why, pos, state, when = None, None, None, None
+        if not self.cfg.upload_without_gps_lock:
+            why = self._lock_problem(fix)
+        if why is None:
+            pos = self.position()
+            if pos is None:
+                why = "no_gps_fix"
+            else:
+                decision = self._fence(pos.lat, pos.lon)
+                state = decision.state
+                if not decision.allowed:
+                    why = "geofenced"
+                elif utc_override is not None:
+                    when = utc_override
+                elif pos.locked:
+                    when = self._now_utc(fix)
+                    if when is None:
+                        why = "no_gps_time"
+                else:
+                    # No lock: satellite time if this run has had it, else the (GPS-corrected) clock.
+                    when = pos.utc_now or self.utc_clock()
+        gps_state = None if why is None or fix is None else {
+            "fix_age_s": round(fix.age(), 1), "hdop": fix.hdop, "has_utc": fix.utc is not None}
+        return Where(why, gps_state, pos, state, when)
+
     def process(self, frame, t: float, utc_override: datetime | None = None) -> list[tuple[str, str]]:
         """Run one frame. ``t`` is the source clock in seconds. Returns [(plate, result)]."""
         self.counters.frames += 1
-        out = []
         t0 = time.perf_counter()
         reads = self.rec.read(frame)
         infer_ms = (time.perf_counter() - t0) * 1000
-        confirmed = self.consensus.update(reads, t, frame)
+        # Voting can save a plate a moment after it was read, so the place and time are taken now.
+        where = self._where(utc_override) if reads else None
+        confirmed = self.consensus.update(reads, t, frame, context=where)
         self.last_frame = {"infer_ms": infer_ms, "detections": self.rec.last_detections, "reads": len(reads),
                            "confirmed": [c.plate for c in confirmed]}
+        return self._save(confirmed)
+
+    def flush(self) -> list[tuple[str, str]]:
+        """Save plates still waiting for more frames. Call when reading pauses or stops."""
+        return self._save(self.consensus.flush())
+
+    def _save(self, confirmed) -> list[tuple[str, str]]:
+        out = []
         dropped = 0
         for c in confirmed:
             self.counters.confirmed += 1
-            fix = self.gps.latest()
-            why, pos, decision, when = None, None, None, None
-            if not self.cfg.upload_without_gps_lock:
-                why = self._lock_problem(fix)
-            if why is None:
-                pos = self.position()
-                if pos is None:
-                    why = "no_gps_fix"
-                else:
-                    decision = self._fence(pos.lat, pos.lon)
-                    if not decision.allowed:
-                        why = "geofenced"
-                    elif utc_override is not None:
-                        when = utc_override
-                    elif pos.locked:
-                        when = self._now_utc(fix)
-                        if when is None:
-                            why = "no_gps_time"
-                    else:
-                        # No lock: satellite time if this run has had it, else the (GPS-corrected) clock.
-                        when = pos.utc_now or self.utc_clock()
-            if why:
+            where, pos = c.context, c.context.pos
+            if where.why:
                 dropped += 1
-                self.counters.skip(why, None if fix is None else {
-                    "fix_age_s": round(fix.age(), 1), "hdop": fix.hdop, "has_utc": fix.utc is not None})
-                log.warning("confirmed plate dropped: %s", why)
+                self.counters.skip(where.why, where.gps_state)
+                log.warning("confirmed plate dropped: %s", where.why)
                 continue
             jpeg = None
             if self.cfg.save_photos and c.photo is not None:
@@ -242,7 +269,7 @@ class Agent:
                     log.error("photo not kept: %s", e)
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
-            result, _ = self.store.add(c.plate, c.confidence, when, pos.lat, pos.lon, decision.state, photo=jpeg,
+            result, _ = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
                                        gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s)
             if result == "duplicate":
                 self.counters.duplicate += 1
@@ -250,7 +277,7 @@ class Agent:
                 self.counters.queued += 1
                 if not pos.locked:
                     self.counters.queued_without_gps_lock += 1
-            log.info("%s %s conf=%.2f %s (%.5f,%.5f)%s", result, c.plate, c.confidence, decision.state, pos.lat,
+            log.info("%s %s conf=%.2f %s (%.5f,%.5f)%s", result, c.plate, c.confidence, where.state, pos.lat,
                      pos.lon, "" if pos.locked else f" NO GPS LOCK, last fix {pos.fix_age_s} s old")
             out.append((c.plate, result))
         if self.led is not None:
