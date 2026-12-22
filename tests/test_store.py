@@ -62,6 +62,17 @@ def test_photo_dropped_when_server_refuses_or_has_it(store):
     assert store.photo_ids() == []
 
 
+def test_photo_kept_when_the_server_already_had_this_very_sighting(store):
+    """The reply to the first upload was lost, so the retry is answered "duplicate": still send the photo."""
+    _, sid = add(store, photo=b"jpeg")
+    batch = store.next_batch(10, now=NOW.timestamp())
+    store.mark_attempt_failed(batch)
+    store.apply_results(batch, [{"index": 0, "result": "duplicate", "sighting_id": "srv1",
+                                 "reason": "client_report_id already submitted"}], now=NOW.timestamp())
+    assert store.next_photos(10) == [{"id": sid, "server_id": "srv1", "jpeg": b"jpeg"}]
+    assert store.next_batch(10, now=NOW.timestamp()) == []
+
+
 def test_only_latest_photo_per_plate(store):
     _, first = add(store, photo=b"old")
     _, second = add(store, minutes=15, photo=b"new")          # outside dedupe window: a new sighting

@@ -148,3 +148,28 @@ def test_photo_reaches_the_buyer(client):
     url = client.get(f"/v1/purchases/{pid}", headers=h).json()["photo_url"]
     img = client.get(url, headers=h)
     assert img.status_code == 200 and img.content[:3] == b"\xff\xd8\xff"
+
+
+def test_photo_survives_a_lost_reply(client):
+    """The server saves the sighting but its reply never arrives; the retry must still deliver the photo."""
+    import cv2
+    import numpy as np
+    key = client.post("/v1/contributors", json={"email": "lost@example.com"}).json()["api_key"]
+    img = np.random.default_rng(1).integers(0, 255, (200, 300, 3), dtype=np.uint8)
+    store = Store(":memory:")
+    store.add("AB12CD", 0.9, datetime.now(timezone.utc), 30.2672, -97.7431, "TX",
+              photo=cv2.imencode(".jpg", img)[1].tobytes())
+    real, lost = opener_for(client), []
+
+    def flaky(req, timeout=None):
+        resp = real(req, timeout)
+        if req.full_url.endswith("/v1/sightings") and not lost:
+            lost.append(1)
+            raise TimeoutError("timed out")
+        return resp
+    syncer = Syncer(store, [HttpTransport("http://backend", key, opener=flaky)])
+    assert syncer.sync_once()["sent"] == 0
+    out = syncer.sync_once()
+    assert out["results"] == {"duplicate": 1} and out["photos"] == 1
+    [row] = client.get("/v1/admin/sightings/recent", headers={"X-API-Key": "test-admin"}).json()
+    assert row["photo_url"]

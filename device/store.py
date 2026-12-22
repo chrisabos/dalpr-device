@@ -25,6 +25,10 @@ from pathlib import Path
 
 from .geo import haversine_m
 
+# The backend's reason when it already has a sighting with this client_report_id (app/services.py there).
+# Its other "duplicate" means a different sighting of the same plate nearby.
+ALREADY_SUBMITTED = "client_report_id already submitted"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sightings (
     id            TEXT PRIMARY KEY,          -- client_report_id
@@ -141,10 +145,13 @@ class Store:
                 result = r["result"]
                 counts[result] = counts.get(result, 0) + 1
                 status = "rejected" if result == "rejected" else "sent"
-                if result in ("accepted", "flagged") and r.get("sighting_id"):
+                # A replay: the server saved this very sighting earlier but its reply never got here (timeout,
+                # Wi-Fi dropped), so it was sent again. The server still has no photo for it.
+                replay = result == "duplicate" and r.get("reason") == ALREADY_SUBMITTED
+                if (result in ("accepted", "flagged") or replay) and r.get("sighting_id"):
                     self.db.execute("UPDATE photos SET server_id=? WHERE id=?",
                                     (r["sighting_id"], item["client_report_id"]))
-                else:  # rejected, or a duplicate of a sighting the server already has: no photo needed
+                else:  # rejected, or a duplicate of a different sighting of this plate: no photo needed
                     self.db.execute("DELETE FROM photos WHERE id=?", (item["client_report_id"],))
                 self.db.execute(
                     "UPDATE sightings SET status=?, server_result=?, server_reason=?, sent_ts=?, attempts=attempts+1"
