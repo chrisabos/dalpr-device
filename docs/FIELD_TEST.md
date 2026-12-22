@@ -79,7 +79,7 @@ whether the same car was confirmed twice without the log turning into a plate li
 | Symptom | Likely cause | Try |
 |---|---|---|
 | Plates detected, few valid reads, worse at speed | motion blur | `"shutter_us": 500` (gain will rise) |
-| Few detections beyond the car ahead | too few pixels per plate | narrower `roi`; lens upgrade A or B in HARDWARE.md |
+| Few detections beyond the car ahead, or in the next lane | plates too small for the detector, or outside the `roi` | [Wide view, bigger detector](#wide-view-bigger-detector); then lens upgrade A or B in HARDWARE.md |
 | Parked cars on the right missed | ROI too narrow or too high | widen `roi`, e.g. `[0.1, 0.3, 0.9, 0.45]` |
 | Parked cars on the right missed only at speed | speed zoom crops them out | `"max_zoom": 1.2`, or move `zoom_anchor` right, e.g. `[0.6, 0.4]` |
 | `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
@@ -89,6 +89,28 @@ whether the same car was confirmed twice without the log turning into a plate li
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
 
 Change one thing per drive, so you know what helped.
+
+### Wide view, bigger detector
+
+The default `roi` only shows a car in the next lane once its plate is about 9 m ahead, and the
+detector shrinks each frame to 384 px, where a plate needs to be about 14 px wide to be found
+reliably. This drop-in looks across the camera's full width, zooms in more as you speed up, and
+uses the 640 px detector. Not yet road tested. The detector takes roughly 2.4 times as long per
+frame (measured on a PC), so check `frames/s processed` in the journal. Install it while online: the
+new model downloads at the first start.
+
+```bash
+sudo mkdir -p /etc/systemd/system/alpr-device.service.d
+sudo tee /etc/systemd/system/alpr-device.service.d/wide.conf << 'EOF'
+[Service]
+Environment=ALPR_ROI=0,0.2,1,0.65
+Environment=ALPR_MAX_ZOOM=2.5
+Environment=ALPR_DETECTOR_MODEL=yolo-v9-t-640-license-plate-end2end
+EOF
+sudo systemctl daemon-reload && sudo systemctl restart alpr-device
+```
+
+To undo it, delete `wide.conf` and run the last line again.
 
 ## Afterwards
 
