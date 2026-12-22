@@ -334,7 +334,8 @@ def cmd_run(cfg, a):
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
     parked = False
-    agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf), gps, store, led=led,
+    agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf,
+                                          cfg.ocr_red_channel, cfg.ocr_large_model), gps, store, led=led,
                   last_fix_path=None if a.sim_gps else Path(cfg.home) / "last_fix.json",
                   utc_clock=lambda: datetime.fromtimestamp(clock.now(), timezone.utc))
     # Heartbeat for the updater: idle or not, and proof a new version came up. No plates, no position.
@@ -389,6 +390,8 @@ def cmd_run(cfg, a):
             beat.beat(fix.speed_mps if fix else None)
             drive.gps_tick(fix, cfg.max_fix_age_s, cfg.max_hdop, getattr(gps, "sats_used", None))
             why = agent.gate()
+            if why and agent.flush():  # reading pauses here: save cars still being voted on
+                beat.plate()
             # Odometer and online/moving/reading time (counts in blocked states too); totals only.
             metrics.tick(fix, reading=not why, confirmed=agent.counters.confirmed, saved=agent.counters.queued)
             metrics.write()
@@ -437,6 +440,7 @@ def cmd_run(cfg, a):
         pass
     finally:
         source.close()
+        agent.flush()  # cars still being voted on when the run ended
         if flog:
             flog.close()
         bg.stop()

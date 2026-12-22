@@ -49,10 +49,14 @@ class Config:
     # --- recognition ---
     detector_model: str = "yolo-v9-t-384-license-plate-end2end"
     ocr_model: str = "cct-xs-v2-global-model"
+    ocr_large_model: bool = False       # larger OCR model: more accurate, several times slower per plate; downloaded on first use
+    ocr_red_channel: bool = True        # also read each plate through the red channel (mutes Georgia's peach); surer read wins
     detector_conf: float = 0.4
     process_fps: float = 0.0            # cap on frames/s run through the model; 0 = as fast as the CPU allows
     min_frames: int = 1                 # agreeing reads needed to confirm a plate (1 = a single frame; 2-3 = fewer OCR errors)
     min_confidence: float = 0.50        # mean OCR confidence of the agreeing reads
+    vote_frames: int = 3                # wait for this many reads of a car and save the winning text; 1 = save the first read
+    vote_wait_s: float = 1.0            # ... but never longer than this after its first read, so one-frame plates still count
     track_timeout_s: float = 2.0        # a plate unseen this long is finalised
 
     # --- camera, tuned for driving (see docs/FIELD_TEST.md) ---
