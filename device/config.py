@@ -57,7 +57,10 @@ class Config:
 
     # --- camera, tuned for driving (see docs/FIELD_TEST.md) ---
     capture_size: list[int] = field(default_factory=lambda: [4608, 2592])  # full 12 MP sensor (Camera Module 3)
-    # Region of interest as fractions of the frame [x, y, w, h]. Plates are detected only here, at full
+    # The camera sits upside down in the enclosure, so its picture is turned 180 degrees before plates
+    # are read. 0 = the camera is mounted upright. Pi camera only; webcams and video files are left as is.
+    camera_rotation: int = 180
+    # Region of interest as fractions of the upright frame [x, y, w, h]. Plates are detected only here, at full
     # sensor resolution, so a distant plate keeps its pixels instead of being shrunk with the whole frame.
     # Default: the lower-middle band where the car ahead, the next lanes and parked cars appear.
     roi: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])

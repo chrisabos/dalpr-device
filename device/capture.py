@@ -28,6 +28,15 @@ def roi_pixels(roi: list[float] | None, width: int, height: int, align: int = 2)
     return x, y, w, h
 
 
+def rotated_rect(rect: tuple[int, int, int, int], width: int, height: int,
+                 rotation: int) -> tuple[int, int, int, int]:
+    """Where a rect of the upright picture sits on the sensor of a camera mounted at ``rotation``."""
+    if rotation not in (0, 180):
+        raise ValueError(f"camera_rotation must be 0 or 180, not {rotation!r}")
+    x, y, w, h = rect
+    return (width - x - w, height - y - h, w, h) if rotation else rect
+
+
 def crop(frame, roi: list[float] | None):
     if not roi:
         return frame
@@ -136,6 +145,8 @@ class PiCameraSource:
 
     * Full-resolution sensor mode; the ISP crops to the ROI (``ScalerCrop``) and outputs it at
       native resolution, so no pixels are lost and full 12 MP frames never cross memory.
+    * With ``camera_rotation`` 180 (the enclosure's mounting) the matching sensor area is cropped and
+      every frame is turned upright here, so detection, OCR, zoom and photos all see it the right way up.
     * Fixed fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue
       gain in dim light instead of slowing the shutter.
     * Manual focus (Camera Module 3 autofocus is too slow to chase plates): starts at
@@ -151,7 +162,7 @@ class PiCameraSource:
         self.cfg = cfg
         self.cam = Picamera2()
         sw, sh = cfg.capture_size
-        x, y, w, h = roi_pixels(cfg.roi, sw, sh, align=16)
+        x, y, w, h = rotated_rect(roi_pixels(cfg.roi, sw, sh, align=16), sw, sh, cfg.camera_rotation)
         self.out_size = (w, h)
         vc = self.cam.create_video_configuration(
             main={"size": (w, h), "format": "RGB888"},  # BGR byte order, as OpenCV/fast-alpr expect
@@ -178,6 +189,8 @@ class PiCameraSource:
             self.cam.set_controls({"LensPosition": float(dioptres)})
 
     def frames(self) -> Iterator[tuple[float, object]]:
+        import cv2
+
         ok_to_run = _throttle(self.cfg.process_fps)
         n = 0
         while True:
@@ -187,7 +200,7 @@ class PiCameraSource:
             if n % 5 == 0:  # adjust gain a few times a second
                 self.cam.set_controls({"AnalogueGain": self.gain.update(mean_luma(frame))})
             if ok_to_run(now):
-                yield now, frame
+                yield now, cv2.rotate(frame, cv2.ROTATE_180) if self.cfg.camera_rotation else frame
 
     def close(self):
         self.cam.stop()
