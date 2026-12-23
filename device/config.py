@@ -7,6 +7,7 @@ live in a separate 0600 file, never in the config.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -38,6 +39,28 @@ def stray_home(home: str | os.PathLike) -> str | None:
 # States where this product does not collect at all. The device refuses to record
 # there; the backend should carry the same list in its jurisdiction rules file.
 DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR"]
+
+# Before 0.13.0, pairing saved every setting to config.json, defaults included, so a camera kept the
+# defaults of the version it was paired with after an update. In such a file, a value equal to one of
+# these former defaults is taken as "never changed" and today's default is used.
+FORMER_DEFAULTS = {
+    "roi": [0.2, 0.3, 0.6, 0.45],       # until 0.13.0
+    "zoom_anchor": [0.5, 0.4],          # until 0.13.0
+    "min_frames": 3,                    # until 0.11.0
+    "min_confidence": 0.80,             # until 0.11.0
+}
+# Nobody writes all of these by hand; a file that has them was written by the old ``save``.
+_FULL_DUMP_KEYS = {"ocr_model", "track_timeout_s", "server_max_age_days", "dedupe_radius_m", "ble_relay_port"}
+
+
+def _drop_former_defaults(data: dict) -> dict:
+    if not _FULL_DUMP_KEYS <= data.keys():
+        return data  # written by hand, or by today's ``save``: every value in it is on purpose
+    stale = [k for k, v in FORMER_DEFAULTS.items() if k in data and data[k] == v]
+    if stale:
+        logging.getLogger("alpr.config").info("using the current defaults for %s, not the older ones in config.json",
+                                              ", ".join(stale))
+    return {k: v for k, v in data.items() if k not in stale}
 
 
 @dataclass
@@ -148,7 +171,7 @@ class Config:
         data: dict = {}
         p = Path(path) if path else DEFAULT_HOME / "config.json"
         if p.exists():
-            data = json.loads(p.read_text())
+            data = _drop_former_defaults(json.loads(p.read_text()))
         cfg = cls(**{k: v for k, v in data.items() if k in {f.name for f in fields(cls)}})
         for f in fields(cls):
             env = os.environ.get("ALPR_" + f.name.upper())
@@ -167,9 +190,11 @@ class Config:
         return cfg
 
     def save(self, path: str | os.PathLike | None = None) -> Path:
+        """Write only the settings that differ from the defaults, so updates can improve the rest."""
         p = Path(path) if path else Path(self.home) / "config.json"
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(asdict(self), indent=2))
+        defaults = asdict(type(self)())
+        p.write_text(json.dumps({k: v for k, v in asdict(self).items() if v != defaults[k]}, indent=2))
         return p
 
     # --- API key: stored separately, owner-read-only ---
