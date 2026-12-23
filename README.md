@@ -3,9 +3,10 @@
 **dalpr** (distributed ALPR) is an automatic license plate reader you build yourself from about
 $200 of off-the-shelf parts and a 3D-printed case. It rides on your windshield, reads the plates of
 cars you pass while you drive, tags each one with GPS time and position, and uploads them to the
-dalpr network. When a verified buyer (a repo agent, an insurer's investigator, a police
-department looking for a stolen car) pays to find out where a plate was last seen, **the driver
-whose device saw it gets paid**. That is the plan; it isn't switched on yet:
+dalpr network. Only verified police agencies can search those sightings. The public, private
+investigators and data brokers can't. When a police department looking for a stolen car pays to find
+out where it was last seen, **the driver whose device saw it gets paid**. That is the plan; it isn't
+switched on yet:
 
 > **Driver pay isn't open yet: signing up and running a camera is unpaid for now.** We're testing on the
 > road and still building the payment system. We'll say so here when driver pay opens. The only drivers
@@ -52,7 +53,7 @@ building one at home. The server it uploads to is
   upload over home WiFi or a phone hotspot when the device is in range. Nothing is kept on the
   device for more than 21 days, uploaded or not.
 - **Optionally sends one small photo per plate**, with every face blurred on the device before the
-  photo even exists, so a buyer can check the read was right.
+  photo even exists, so the agency can check the read was right.
 - **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
   with automatic rollback.
 - **Shows you what it's doing** with one colour LED in the back of the box: a short green blink
@@ -74,7 +75,7 @@ building one at home. The server it uploads to is
                      │ checks: state from GPS, rate limits, duplicates, impossible-speed fraud check     │
                      │ stores the sighting in your contributor account; re-blurs faces in the photo      │
                      │                                                                                   │
-  verified buyer ──► │ "where was plate ABC123 last seen?" ─► one latest sighting, audited, paid ────────┼──► your earnings
+   police lookup ──► │ "where was plate ABC123 last seen?" ─► one latest sighting, audited, paid ────────┼──► your earnings
   police agency  ──► │ "tell us when stolen plate XYZ789 shows up" ─► alert on the next match           │
                      └───────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -93,7 +94,7 @@ longer accepted and expire on the device.
 **On the server.** The [backend](https://github.com/chrisabos/dalpr-backend) works out the state
 from the GPS position itself (it ignores what the device claims), refuses blocked states again,
 drops repeats (same plate within 10 minutes and 200 m), and flags sightings that imply impossible
-travel speeds. A buyer never gets a history of where a car has been: a lookup returns **only the
+travel speeds. An agency never gets a history of where a car has been: a lookup returns **only the
 plate's single most recent sighting**, and only if it is less than 21 days old. Every lookup needs
 an approved purpose and a case reference, and every view is written to a tamper-evident audit log.
 
@@ -235,7 +236,7 @@ set `"server_tuning": false` in `config.json`.
 > being paid today are a few we've invited to our pilot, under their own agreement with us.
 
 This is how it will work once driver pay opens. You pair the camera with your **driver account** in the driver portal. Each sighting it uploads is
-stored under that account. When a verified buyer pays to look up a plate and your sighting is the
+stored under that account. When a police agency pays to look up a plate and your sighting is the
 one delivered, the sale price, minus the platform's fee, is credited to you. Earnings are held for a
 short fraud and chargeback window, then you can cash out once you pass the minimum payout. Prices,
 fees and payout thresholds are set by the network operator and shown in your account; the
@@ -246,7 +247,7 @@ What will earn: plates that someone later wants to find. Busy streets, parking l
 complexes see the most plates; the same car seen again by you within 10 minutes and 200 m doesn't
 count twice. Uploads with impossible jumps in position are held for review, so spoofing doesn't pay.
 
-You never see who bought a sighting or why, and buyers never see who you are.
+You never see which agency looked up a sighting or why, and agencies never see who you are.
 
 ## FAQ
 
