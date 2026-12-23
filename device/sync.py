@@ -14,8 +14,9 @@ until the device is re-registered.
 
 Photos go after the sightings, over HTTPS only (``PUT /v1/sightings/{id}/photo``): the BLE
 relay is too slow for images, so when only the phone relay is up they wait for WiFi/hotspot.
-Daily miles driven and hours online (``device/metrics.py``) go last, the same way
-(``POST /v1/device/metrics``).
+Daily miles driven and hours online (``device/metrics.py``) go after those, the same way
+(``POST /v1/device/metrics``). Last, the counts per settings bundle are sent and the bundles to run come
+back (``POST /v1/device/tuning``, ``device/tuning.py``).
 """
 from __future__ import annotations
 
@@ -31,6 +32,8 @@ from . import relay_protocol as rp
 from .store import Store
 
 log = logging.getLogger("alpr.sync")
+
+TUNING_EVERY_S = 900.0
 
 
 class Unavailable(Exception):
@@ -67,10 +70,12 @@ class HttpTransport(Transport):
         return self._key() if callable(self._key) else self._key
 
     def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None,
-                 raw: bytes | None = None, content_type: str = "application/json"):
+                 raw: bytes | None = None, content_type: str = "application/json", headers: dict | None = None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", content_type)
+        for name, value in (headers or {}).items():
+            req.add_header(name, value)
         key = self.api_key
         if key:
             req.add_header("X-API-Key", key)
@@ -98,13 +103,21 @@ class HttpTransport(Transport):
     def submit(self, sightings: list[dict]) -> list[dict]:
         return self._request("POST", "/v1/sightings", {"sightings": sightings})
 
-    def upload_photo(self, server_id: str, jpeg: bytes) -> dict:
-        """Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change."""
-        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg")
+    def upload_photo(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
+        """``plate_box`` tells the server's own face check where the plate is, so it keeps it sharp.
+
+        Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change.
+        """
+        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
+                             headers={"X-Plate-Box": plate_box} if plate_box else None)
 
     def send_metrics(self, days: list[dict]) -> dict:
         """Per-day miles and online time (device/metrics.py). Raises like submit."""
         return self._request("POST", "/v1/device/metrics", {"days": days})
+
+    def tune(self, report: dict) -> dict:
+        """Counts per settings bundle out, bundles to run back (device/tuning.py). Raises like submit."""
+        return self._request("POST", "/v1/device/tuning", report)
 
 
 class RelayServer:
@@ -193,7 +206,7 @@ class PhoneRelayTransport(Transport):
 
 class Syncer:
     def __init__(self, store: Store, transports: list[Transport], batch_size: int = 200, clock=None,
-                 photos_per_sync: int = 50, led=None, metrics=None):
+                 photos_per_sync: int = 50, led=None, metrics=None, tuner=None):
         self.store, self.transports, self.batch_size = store, transports, batch_size
         self.led = led  # status LED: flashes fast while data is going out (device/led.py)
         self.photos_per_sync = photos_per_sync
@@ -201,6 +214,8 @@ class Syncer:
         self.auth_failed = False
         self.metrics = metrics  # device/metrics.py: daily miles and online hours
         self._metrics_paused_until = 0.0
+        self.tuner = tuner  # device/tuning.py: settings bundles
+        self._tuning_next = 0.0
 
     def sync_once(self) -> dict:
         """Drain the queue through the first available path. Returns a summary."""
@@ -254,6 +269,7 @@ class Syncer:
             else:
                 self._upload_photos(t, summary)
                 self._send_metrics(t, summary)
+                self._tune(t, summary)
                 return summary  # queue drained
         return summary
 
@@ -263,7 +279,7 @@ class Syncer:
         for p in self.store.next_photos(self.photos_per_sync):
             self._busy()
             try:
-                t.upload_photo(p["server_id"], p["jpeg"])
+                t.upload_photo(p["server_id"], p["jpeg"], p["plate_box"])
             except Unavailable as e:
                 log.info("photo upload paused: %s", e)
                 return
@@ -304,3 +320,22 @@ class Syncer:
             return
         self.metrics.mark_sent(days)
         summary["metrics_days"] = len(days)
+
+    def _tune(self, t: Transport, summary: dict) -> None:
+        if self.tuner is None or not hasattr(t, "tune") or self.auth_failed or time.monotonic() < self._tuning_next:
+            return
+        try:
+            self.tuner.adopt(t.tune(self.tuner.report()))
+        except Unavailable as e:
+            log.info("tuning paused: %s", e)
+            return
+        except AuthError as e:
+            log.error("auth failed: %s", e)
+            self.auth_failed = True
+            summary["error"] = "auth"
+            return
+        except Exception as e:  # e.g. a server too old for tuning: try again in an hour
+            log.warning("server refused tuning, retrying in an hour: %s", e)
+            self._tuning_next = time.monotonic() + 3600
+            return
+        self._tuning_next = time.monotonic() + TUNING_EVERY_S

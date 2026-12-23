@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS sightings (
     jurisdiction  TEXT NOT NULL,
     gps_locked    INTEGER NOT NULL DEFAULT 1,  -- 0: no lock, lat/lon is the last known coordinate
     gps_fix_age_s REAL,                      -- age of that coordinate when the plate was seen
+    bundle        TEXT,                      -- settings it was read with (device/tuning.py)
     status        TEXT NOT NULL DEFAULT 'pending',  -- pending|sent|rejected|expired
     attempts      INTEGER NOT NULL DEFAULT 0,
     server_result TEXT,
@@ -54,7 +55,8 @@ CREATE TABLE IF NOT EXISTS photos (
     plate       TEXT NOT NULL,
     jpeg        BLOB NOT NULL,
     created_ts  REAL NOT NULL,               -- = observed_ts of the sighting
-    server_id   TEXT                         -- backend sighting id, once the sighting was accepted
+    server_id   TEXT,                        -- backend sighting id, once the sighting was accepted
+    plate_box   TEXT                         -- where the plate is in the photo (photo.plate_box_header)
 );
 CREATE INDEX IF NOT EXISTS ix_photos_ready ON photos(server_id);
 """
@@ -84,11 +86,16 @@ class Store:
             self.db.execute("ALTER TABLE sightings ADD COLUMN gps_locked INTEGER NOT NULL DEFAULT 1")
         if "gps_fix_age_s" not in have:
             self.db.execute("ALTER TABLE sightings ADD COLUMN gps_fix_age_s REAL")
+        if "bundle" not in have:  # before 0.15.0
+            self.db.execute("ALTER TABLE sightings ADD COLUMN bundle TEXT")
+        if "plate_box" not in {r[1] for r in self.db.execute("PRAGMA table_info(photos)")}:
+            self.db.execute("ALTER TABLE photos ADD COLUMN plate_box TEXT")
 
     # ------------------------------------------------------------------ write
     def add(self, plate: str, confidence: float | None, observed_at: datetime, lat: float, lon: float,
             jurisdiction: str, photo: bytes | None = None, *, gps_locked: bool = True,
-            gps_fix_age_s: float | None = None) -> tuple[str, str | None]:
+            gps_fix_age_s: float | None = None, plate_box: str | None = None,
+            bundle: str | None = None) -> tuple[str, str | None]:
         """Returns (result, id). result is 'queued' or 'duplicate' (a duplicate's photo is dropped)."""
         if observed_at.tzinfo is None:
             raise ValueError("observed_at must be timezone-aware")
@@ -102,17 +109,17 @@ class Store:
             sid = str(uuid.uuid4())
             self.db.execute(
                 "INSERT INTO sightings(id, plate, confidence, observed_at, observed_ts, lat, lon, jurisdiction,"
-                " gps_locked, gps_fix_age_s) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " gps_locked, gps_fix_age_s, bundle) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (sid, plate, confidence, observed_at.astimezone(timezone.utc).isoformat(), ts,
-                 round(lat, 6), round(lon, 6), jurisdiction, 1 if gps_locked else 0, gps_fix_age_s))
+                 round(lat, 6), round(lon, 6), jurisdiction, 1 if gps_locked else 0, gps_fix_age_s, bundle))
             if photo:
                 # Only the latest photo of a plate: older unsent ones of the same plate go.
                 self.db.execute("DELETE FROM photos WHERE plate=? AND created_ts <= ?", (plate, ts))
                 newer = self.db.execute("SELECT 1 FROM photos WHERE plate=? AND created_ts > ?",
                                         (plate, ts)).fetchone()
                 if not newer:
-                    self.db.execute("INSERT INTO photos(id, plate, jpeg, created_ts) VALUES (?,?,?,?)",
-                                    (sid, plate, sqlite3.Binary(photo), ts))
+                    self.db.execute("INSERT INTO photos(id, plate, jpeg, created_ts, plate_box) VALUES (?,?,?,?,?)",
+                                    (sid, plate, sqlite3.Binary(photo), ts, plate_box))
             return "queued", sid
 
     # ------------------------------------------------------------------ sync
@@ -128,7 +135,7 @@ class Store:
         return [{"client_report_id": r["id"], "plate": r["plate"], "confidence": r["confidence"],
                  "observed_at": r["observed_at"], "lat": r["lat"], "lon": r["lon"],
                  "jurisdiction": r["jurisdiction"], "gps_locked": bool(r["gps_locked"]),
-                 "gps_fix_age_s": r["gps_fix_age_s"]} for r in rows]
+                 "gps_fix_age_s": r["gps_fix_age_s"], "bundle": r["bundle"]} for r in rows]
 
     def apply_results(self, batch: list[dict], results: list[dict], now: float | None = None) -> dict:
         """Map the backend's per-item results back onto the queue."""
@@ -166,11 +173,12 @@ class Store:
 
     # ------------------------------------------------------------------ photos
     def next_photos(self, limit: int) -> list[dict]:
-        """Photos whose sighting the server accepted, oldest first: {id, server_id, jpeg}."""
+        """Photos whose sighting the server accepted, oldest first: {id, server_id, jpeg, plate_box}."""
         with self._lock:
-            rows = self.db.execute("SELECT id, server_id, jpeg FROM photos WHERE server_id IS NOT NULL"
+            rows = self.db.execute("SELECT id, server_id, jpeg, plate_box FROM photos WHERE server_id IS NOT NULL"
                                    " ORDER BY created_ts LIMIT ?", (limit,)).fetchall()
-        return [{"id": r["id"], "server_id": r["server_id"], "jpeg": bytes(r["jpeg"])} for r in rows]
+        return [{"id": r["id"], "server_id": r["server_id"], "jpeg": bytes(r["jpeg"]),
+                 "plate_box": r["plate_box"]} for r in rows]
 
     def photos_ready(self) -> int:
         """Photos whose sighting the server accepted, still to upload."""

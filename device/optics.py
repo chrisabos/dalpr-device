@@ -1,4 +1,7 @@
-"""Speed-dependent focus and zoom.
+"""Focus, zoom, and which part of the picture to read.
+
+By default (``focus_mode: fixed``) the lens stays at ``lens_position``, which keeps 5 to 50 m sharp, and nothing
+zooms, so every frame is searched the same way. The rest of this describes ``focus_mode: speed``.
 
 The faster the car, the further ahead the plates that matter are: at 30 mph the car you will
 pass in a second is about 13 m away; when parked, a plate could be anywhere from the bumper in
@@ -7,11 +10,11 @@ front to across the lot. So instead of one fixed focus distance, ``FocusPlanner`
 
 * **Lens position** (dioptres = 1 / metres) for cameras with a motorised focus (Camera Module 3).
   Fixed-focus lenses (``lens_position: null``) skip this and only zoom.
-* **Software zoom** inside the ROI. The plate detector shrinks every frame to a small square
+* **Software zoom** of the middle view (see ``views``). The plate detector shrinks every frame to a small square
   (384 px), so a distant plate in a wide ROI ends up only a few pixels wide there and is never
   detected. Cropping tighter around the road ahead makes it several times bigger for the
   detector. OCR still runs on the native-resolution crop, so no detail is lost. The trade-off is
-  a narrower view, so zoom is capped (``max_zoom``) to keep the next lanes in view.
+  a narrower view, so zoom is capped (``max_zoom``), and the side views never zoom.
 
 While moving: ``distance = speed x focus_lookahead_s``, clamped to [``focus_near_m``,
 ``focus_far_m``]; zoom rises linearly from 1x at the near distance to ``max_zoom`` at the far one.
@@ -99,14 +102,35 @@ class FocusPlanner:
         return lens_same and abs(cur.zoom - want.zoom) < ZOOM_STEP
 
 
-def zoom_crop(frame, zoom: float, anchor: list[float] | None = None):
-    """Centre crop of ``frame`` at ``zoom`` (>= 1), centred on ``anchor`` = [x, y] fractions of the
-    frame, kept inside it. Returns a view (no copy), at native resolution."""
-    if zoom <= 1.0001:
-        return frame
-    ax, ay = anchor or (0.5, 0.5)
-    h, w = frame.shape[:2]
-    cw, ch = max(2, int(w / zoom)), max(2, int(h / zoom))
-    x = min(max(int(ax * w - cw / 2), 0), w - cw)
-    y = min(max(int(ay * h - ch / 2), 0), h - ch)
-    return frame[y:y + ch, x:x + cw]
+Rect = tuple[int, int, int, int]  # x, y, w, h in pixels
+
+SIDE_WIDTH = 0.55  # of the ROI: the left and right views overlap, so a plate in the middle isn't cut by both
+
+
+def views(cfg, look: Rect, zoom: float) -> list[tuple[str, Rect]]:
+    """The parts of the ROI (``look``) to read, one per frame, in turn: [(name, rect), ...].
+
+    The detector shrinks every view to a small square, and the width decides by how much. So a
+    view is narrow (that keeps distant plates big enough to find) but as tall as it is wide
+    where the ROI allows, which costs nothing.
+
+    * ``center``: the road ahead, ``center_width`` of the ROI, narrowed by ``zoom``.
+    * ``left`` / ``right``: just over half the ROI each and never zoomed, so the next lanes and
+      parked cars are still looked at when the middle view zooms in at speed.
+
+    The middle gets every other frame: that is where plates are furthest away.
+    """
+    x0, y0, w, h = look
+    ax, ay = cfg.zoom_anchor or (0.5, 0.5)
+
+    def view(width: float, cx: float) -> Rect:
+        vw = min(w, max(2, int(width)))
+        vh = min(h, vw)
+        x = min(max(int(cx - vw / 2), 0), w - vw)
+        y = min(max(int(ay * h - vh / 2), 0), h - vh)
+        return x0 + x, y0 + y, vw, vh
+
+    if not cfg.side_views:  # one view: the whole ROI, or its middle when zoomed in
+        return [("center", look if zoom <= 1.0001 else view(w / zoom, ax * w))]
+    center = ("center", view(w * cfg.center_width / max(zoom, 1.0), ax * w))
+    return [center, ("left", view(w * SIDE_WIDTH, 0)), center, ("right", view(w * SIDE_WIDTH, w))]

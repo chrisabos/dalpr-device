@@ -34,6 +34,7 @@ def client(tmp_path, monkeypatch):
     from app import auth, models  # noqa: F401
     from app.config import settings
     monkeypatch.setattr(settings, "photo_dir", str(tmp_path / "photos"))
+    monkeypatch.setattr(settings, "training_dir", str(tmp_path / "training"), raising=False)
     from app.db import Base
     from app.main import app
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -173,3 +174,18 @@ def test_photo_survives_a_lost_reply(client):
     assert out["results"] == {"duplicate": 1} and out["photos"] == 1
     [row] = client.get("/v1/admin/sightings/recent", headers={"X-API-Key": "test-admin"}).json()
     assert row["photo_url"]
+
+
+def test_server_is_told_where_the_plate_is(client, monkeypatch):
+    """Else its own face check could blur a plate it takes for a face."""
+    import cv2
+    import numpy as np
+    from app import faces as server_faces
+    seen = []
+    monkeypatch.setattr(server_faces, "blur_faces", lambda img, plate_box=None: (seen.append(plate_box), (img, 0))[1])
+    key = client.post("/v1/contributors", json={"email": "box@example.com"}).json()["api_key"]
+    store = Store(":memory:")
+    store.add("AB12CD", 0.9, datetime.now(timezone.utc), 30.2672, -97.7431, "TX", plate_box="0.5000,0.2500,0.7500,0.5000",
+              photo=cv2.imencode(".jpg", np.zeros((200, 400, 3), np.uint8))[1].tobytes())
+    out = Syncer(store, [HttpTransport("http://backend", key, opener=opener_for(client))]).sync_once()
+    assert out["photos"] == 1 and seen == [(200, 50, 300, 100)]

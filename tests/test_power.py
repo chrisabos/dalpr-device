@@ -170,7 +170,7 @@ def test_run_parks_uploads_and_powers_off(monkeypatch, tmp_path):
 
         def frames(self):
             for i in range(1000):
-                yield i * 0.1, np.zeros((480, 640, 3), np.uint8)
+                yield i * 0.1, np.zeros((480, 640, 3), np.uint8), (0, 0, 640, 480)
 
         def set_lens(self, *_):
             pass

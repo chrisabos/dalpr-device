@@ -7,6 +7,7 @@ live in a separate 0600 file, never in the config.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -39,6 +40,31 @@ def stray_home(home: str | os.PathLike) -> str | None:
 # there; the backend should carry the same list in its jurisdiction rules file.
 DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR"]
 
+# Before 0.13.0, pairing saved every setting to config.json, defaults included, so a camera kept the
+# defaults of the version it was paired with after an update. In such a file, a value equal to one of
+# these former defaults is taken as "never changed" and today's default is used.
+FORMER_DEFAULTS = {
+    "roi": [0.2, 0.3, 0.6, 0.45],       # until 0.13.0
+    "zoom_anchor": [0.5, 0.4],          # until 0.13.0
+    "center_width": 0.6,                # until 0.15.0
+    "focus_mode": "speed",              # until 0.15.0
+    "lens_position": 0.15,              # until 0.15.0
+    "min_frames": 3,                    # until 0.11.0
+    "min_confidence": 0.80,             # until 0.11.0
+}
+# Nobody writes all of these by hand; a file that has them was written by the old ``save``.
+_FULL_DUMP_KEYS = {"ocr_model", "track_timeout_s", "server_max_age_days", "dedupe_radius_m", "ble_relay_port"}
+
+
+def _drop_former_defaults(data: dict) -> dict:
+    if not _FULL_DUMP_KEYS <= data.keys():
+        return data  # written by hand, or by today's ``save``: every value in it is on purpose
+    stale = [k for k, v in FORMER_DEFAULTS.items() if k in data and data[k] == v]
+    if stale:
+        logging.getLogger("alpr.config").info("using the current defaults for %s, not the older ones in config.json",
+                                              ", ".join(stale))
+    return {k: v for k, v in data.items() if k not in stale}
+
 
 @dataclass
 class Config:
@@ -51,6 +77,7 @@ class Config:
     ocr_model: str = "cct-xs-v2-global-model"
     ocr_large_model: bool = False       # larger OCR model: more accurate, several times slower per plate; downloaded on first use
     ocr_red_channel: bool = True        # also read each plate through the red channel (mutes Georgia's peach); surer read wins
+    ocr_pad: float = 0.0                # read each plate with this much picture around it (fraction of its size)
     detector_conf: float = 0.4
     process_fps: float = 0.0            # cap on frames/s run through the model; 0 = as fast as the CPU allows
     min_frames: int = 1                 # agreeing reads needed to confirm a plate (1 = a single frame; 2-3 = fewer OCR errors)
@@ -66,29 +93,43 @@ class Config:
     camera_rotation: int = 180
     # Region of interest as fractions of the upright frame [x, y, w, h]. Plates are detected only here, at full
     # sensor resolution, so a distant plate keeps its pixels instead of being shrunk with the whole frame.
-    # Default: the lower-middle band where the car ahead, the next lanes and parked cars appear.
-    roi: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
+    # Default: the camera's whole width, and all but the top and bottom tenth. It is read in parts, one per
+    # frame (see ``views`` in device/optics.py), so a wide area doesn't make distant plates too small to find.
+    roi: list[float] = field(default_factory=lambda: [0.0, 0.1, 1.0, 0.8])
+    center_width: float = 0.4           # width of the middle view as a fraction of the roi, before zoom
+    side_views: bool = True             # every other frame, read the left or the right part of the roi instead
+    # Where brightness is measured [x, y, w, h], as fractions of the upright frame: the road, not the sky.
+    meter_area: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
     shutter_us: int = 1000              # fixed 1/1000 s: sharp plates on parked cars at ~30 mph
     max_gain: float = 16.0              # gain rises (up to this) instead of the shutter slowing down
     target_luma: float = 110.0          # mean brightness the gain loop aims for (0-255)
-    lens_position: float | None = 0.15  # dioptres; focus when focus_mode is "fixed" (0.15 = ~6.7 m). None for fixed-focus lenses
+    # Focus in dioptres (1 / meters) when focus_mode is "fixed". 0.11 (9 m) keeps everything from 5 to 50 m within
+    # about one pixel of sharp on Camera Module 3. None for fixed-focus lenses.
+    lens_position: float | None = 0.11
 
-    # --- focus and zoom follow speed (see device/optics.py) ---
-    focus_mode: str = "speed"           # "speed": focus/zoom from GPS speed, sweep when stopped; "fixed": lens_position, no zoom
+    # --- focus and zoom ---
+    # "fixed": focus stays at lens_position and the views never zoom, so every frame is searched the same way.
+    # "speed": both follow GPS speed, and sweep when stopped (see device/optics.py).
+    focus_mode: str = "fixed"
     focus_lookahead_s: float = 1.0      # moving: aim at the point the car reaches in this many seconds (30 mph -> 13 m)
     focus_near_m: float = 4.0           # closest aim distance (and zoom 1x)
     focus_far_m: float = 15.0           # furthest aim distance (and max_zoom). The stock camera's pixels run out past ~15 m
-    max_zoom: float = 1.5               # software zoom inside the ROI at focus_far_m; 1.0 = never zoom
-    zoom_anchor: list[float] = field(default_factory=lambda: [0.5, 0.4])  # zoom centre within the ROI [x, y]: the road ahead
+    max_zoom: float = 1.5               # software zoom of the middle view at focus_far_m; 1.0 = never zoom
+    zoom_anchor: list[float] = field(default_factory=lambda: [0.5, 0.5])  # centre of the middle view within the ROI [x, y]: the road ahead
     stopped_speed_mps: float = 1.0      # slower than this (about 2 mph) counts as stopped: sweep
     sweep_distances_m: list[float] = field(default_factory=lambda: [4.0, 8.0, 15.0])  # stopped: rotate through these
     sweep_dwell_s: float = 1.5          # time at each sweep step; enough frames for multi-frame consensus
+
+    # --- tuning (see device/tuning.py) ---
+    # Take bundles of settings from the server, switch between them every few minutes and count how each does.
+    server_tuning: bool = True
 
     # --- plate photos (see device/photo.py) ---
     save_photos: bool = True            # keep one small JPEG of the vehicle per saved plate, for buyer review
     photo_max_width: int = 640          # px; the crop is shrunk to this, never enlarged
     photo_jpeg_quality: int = 70        # 15-40 KB per photo at 640 px
     photo_context: float = 4.0          # crop width as a multiple of the plate's width (about a car's rear)
+    photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
     # --- GPS ---
@@ -142,7 +183,7 @@ class Config:
         data: dict = {}
         p = Path(path) if path else DEFAULT_HOME / "config.json"
         if p.exists():
-            data = json.loads(p.read_text())
+            data = _drop_former_defaults(json.loads(p.read_text()))
         cfg = cls(**{k: v for k, v in data.items() if k in {f.name for f in fields(cls)}})
         for f in fields(cls):
             env = os.environ.get("ALPR_" + f.name.upper())
@@ -161,9 +202,11 @@ class Config:
         return cfg
 
     def save(self, path: str | os.PathLike | None = None) -> Path:
+        """Write only the settings that differ from the defaults, so updates can improve the rest."""
         p = Path(path) if path else Path(self.home) / "config.json"
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(asdict(self), indent=2))
+        defaults = asdict(type(self)())
+        p.write_text(json.dumps({k: v for k, v in asdict(self).items() if v != defaults[k]}, indent=2))
         return p
 
     # --- API key: stored separately, owner-read-only ---

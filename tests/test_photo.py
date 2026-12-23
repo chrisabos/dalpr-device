@@ -4,7 +4,7 @@ from device.agent import Agent
 from device.config import Config
 from device.consensus import Consensus
 from device.gps import StaticGps
-from device.photo import context_box, crop_vehicle, encode_jpeg
+from device.photo import context_box, crop_vehicle, cut_off, encode_jpeg
 from device.recognizer import PlateRead, ScriptedRecognizer
 from device.store import Store
 
@@ -52,6 +52,50 @@ def test_agent_queues_photo_and_can_be_turned_off():
         for i in range(3):
             agent.process(frame, i * 0.2)
         assert len(store.photo_ids()) == (1 if on else 0)
+
+
+def test_plate_near_the_top_of_the_view_still_gets_a_whole_photo():
+    """Plates are read in the lower part of the picture; the photo may use what is above it."""
+    picture = np.zeros((1000, 1000, 3), np.uint8)
+    picture[:400] = 200                                     # above the part that is read
+    rec = ScriptedRecognizer({0: [PlateRead("ABC123", 0.95, (450, 20, 550, 60))]})
+    agent = Agent(Config(), rec, StaticGps(*AUSTIN), Store(":memory:"))
+    seen = []
+    agent.consensus.update = lambda reads, t, frame, context: seen.append((reads, frame)) or []
+    agent.process(picture, 0.0, view=(100, 400, 900, 600))
+    (reads, frame), = seen
+    assert reads[0].box == (550, 420, 650, 460)              # where the plate is in the whole picture
+    photo = crop_vehicle(frame, reads[0].box)
+    assert photo.shape[:2] == (240, 400) and photo[0, 0, 0] == 200   # full height, not a strip
+
+
+def test_cut_off():
+    assert not cut_off((450, 20, 550, 60), (0, 0, 1000, 600)) and not cut_off(None, (0, 0, 1000, 600))
+    for box in ((450, 0, 550, 30), (-3, 300, 90, 340), (900, 300, 998, 340), (450, 570, 550, 601)):
+        assert cut_off(box, (0, 0, 1000, 600))
+
+
+def test_plates_cut_by_the_edge_are_not_saved():
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    cut_plate, whole = PlateRead("BXH5504", 0.99, (450, 0, 550, 25)), PlateRead("ABC123", 0.95, (200, 300, 300, 340))
+    store = Store(":memory:")
+    agent = Agent(Config(), ScriptedRecognizer({i: [cut_plate, whole] for i in range(3)}), StaticGps(*AUSTIN), store)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    assert [r["plate"] for r in store.all()] == ["ABC123"] and agent.counters.cut_off == 3
+
+
+def test_plate_cut_by_the_edge_between_two_views_is_read_from_the_other():
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    rec = ScriptedRecognizer({0: [PlateRead("BC123", 0.99, (0, 300, 60, 340))],      # right view: cut at its left edge
+                              1: [PlateRead("ABC123", 0.95, (460, 300, 560, 340))]})  # left view: whole
+    store = Store(":memory:")
+    agent = Agent(Config(), rec, StaticGps(*AUSTIN), store)
+    agent.process(frame, 0.0, view=(500, 0, 500, 600), area=(0, 0, 1000, 600))
+    agent.process(frame, 0.2, view=(0, 0, 600, 600), area=(0, 0, 1000, 600))
+    agent.flush()
+    assert [r["plate"] for r in store.all()] == ["ABC123"]
+    assert agent.counters.cut_off == 0                      # a seam between views says nothing about the aim
 
 
 # ------------------------------------------------------------------ face blurring (device/faces.py)
@@ -127,3 +171,35 @@ def test_agent_photo_goes_through_face_blur(monkeypatch):
         agent.process(frame, i * 0.2)
     assert seen and seen[0][1] == 400        # ran on the full-resolution crop, before shrinking
     assert agent.counters.faces_blurred == 1
+
+
+def test_plate_box_header_is_relative_to_the_photo():
+    from device.photo import plate_box_header
+    crop = np.zeros((240, 400, 3), np.uint8)
+    assert plate_box_header((150, 150, 250, 190), crop) == "0.3750,0.6250,0.6250,0.7917"
+    assert plate_box_header(None, crop) is None
+
+
+def test_agent_queues_the_plate_box_with_the_photo(monkeypatch):
+    monkeypatch.setattr(faces, "detect", lambda img: [])
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, (450, 400, 550, 440))] for i in range(3)})
+    store = Store(":memory:")
+    agent = Agent(Config(save_photos=True), rec, StaticGps(*AUSTIN), store)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    [box] = [r[0] for r in store.db.execute("SELECT plate_box FROM photos")]
+    x1, y1, x2, y2 = (float(v) for v in box.split(","))
+    assert abs(x2 - x1 - 0.25) < 0.01 and abs((y1 + y2) / 2 - 0.7) < 0.01
+
+
+def test_upload_sends_the_photo_and_where_the_plate_is():
+    """Runs without the backend, unlike tests/test_backend_integration.py."""
+    import io
+    from device.sync import HttpTransport
+    sent = []
+    t = HttpTransport("https://example", "k", opener=lambda req, timeout=None: (sent.append(req), io.BytesIO(b"{}"))[1])
+    t.upload_photo("s1", b"jpeg", "0.1,0.2,0.3,0.4")
+    t.upload_photo("s2", b"jpeg")
+    assert sent[0].data == b"jpeg" and sent[0].get_header("X-plate-box") == "0.1,0.2,0.3,0.4"
+    assert sent[1].get_header("X-plate-box") is None

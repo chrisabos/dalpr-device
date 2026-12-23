@@ -4,7 +4,7 @@ import types
 import numpy as np
 import pytest
 
-from device.capture import GainController, PiCameraSource, crop, mean_luma, roi_pixels
+from device.capture import GainController, PiCameraSource, capture_rects, cut, mean_luma, roi_pixels
 from device.config import Config
 
 
@@ -21,11 +21,21 @@ def test_roi_validation(bad):
         roi_pixels(bad, 100, 100)
 
 
-def test_crop_keeps_native_pixels():
+def test_capture_adds_headroom_above_the_roi_for_photos():
+    cfg = Config()
+    x, y, w, h = roi_pixels(cfg.roi, 4608, 2592, align=16)
+    (cx, cy, cw, ch), look, _ = capture_rects(cfg, 4608, 2592, align=16)
+    assert (cx, cw) == (x, w) and cy + ch == y + h      # same sides and bottom, taller at the top
+    assert 240 <= y - cy <= 260 and cy % 16 == 0 and ch % 16 == 0
+    assert look == (0, y - cy, w, h)                     # and what is read has not moved
+    assert capture_rects(Config(save_photos=False), 4608, 2592, 16)[:2] == ((x, y, w, h), (0, 0, w, h))
+    assert capture_rects(Config(roi=[0, 0.05, 1, 0.5]), 1000, 1000)[:2] == ((0, 0, 1000, 550), (0, 50, 1000, 500))
+
+
+def test_cut_keeps_native_pixels():
     f = np.arange(100 * 200 * 3, dtype=np.uint32).reshape(100, 200, 3)
-    c = crop(f, [0.25, 0.5, 0.5, 0.5])
+    c = cut(f, (50, 50, 100, 50))
     assert c.shape == (50, 100, 3) and (c[0, 0] == f[50, 50]).all()
-    assert crop(f, None) is f
 
 
 def test_gain_rises_in_dim_light_and_caps():
@@ -91,9 +101,25 @@ def test_pi_camera_frames_are_the_upright_roi(picam, monkeypatch, rotation):
     upright = np.random.default_rng(0).integers(0, 255, (320, 640, 3), np.uint8)
     monkeypatch.setattr(picam, "scene", upright[::-1, ::-1] if rotation else upright)
     cfg = Config(capture_size=[640, 320], camera_rotation=rotation)
-    _, frame = next(PiCameraSource(cfg).frames())
+    _, frame, look = next(PiCameraSource(cfg).frames())
     x, y, w, h = roi_pixels(cfg.roi, 640, 320, align=16)
-    assert (frame == upright[y:y + h, x:x + w]).all()
+    assert (cut(frame, look) == upright[y:y + h, x:x + w]).all()
+    top = y - look[1]
+    assert top < y and (frame == upright[top:y + h, x:x + w]).all()   # plus the headroom above it
+
+
+@pytest.mark.parametrize("rotation", [180, 0])
+def test_bright_sky_does_not_darken_the_plates(picam, monkeypatch, rotation):
+    cfg = Config(capture_size=[640, 320], camera_rotation=rotation)
+    _, y, _, _ = roi_pixels(cfg.meter_area, 640, 320)
+    upright = np.full((320, 640, 3), int(cfg.target_luma), np.uint8)
+    upright[:y] = 255
+    monkeypatch.setattr(picam, "scene", upright[::-1, ::-1] if rotation else upright)
+    src = PiCameraSource(cfg)
+    before, frames = src.gain.gain, src.frames()
+    for _ in range(10):
+        next(frames)
+    assert src.gain.gain == before
 
 
 def test_camera_is_upside_down_by_default_and_odd_angles_are_refused(picam):

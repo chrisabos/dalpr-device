@@ -82,8 +82,7 @@ building one at home. The server it uploads to is
 **On the device.** The camera runs its full 12 MP sensor at a fast 1/1000 s shutter (so passing
 plates don't blur), crops to the band of the image where plates actually appear (the car ahead,
 the next lanes, parked cars), and hands that crop at full resolution to the plate detector. Focus
-follows your speed: at a stop it sweeps between 4, 8 and 15 m; on the move it aims about one
-second ahead. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
+is fixed so that everything from 5 to 50 m is sharp. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
 geofence, then written to the local queue with the satellites' UTC time. A Pi 4 manages about
 3-4 frames a second; a Pi 5 about 5.
 
@@ -110,7 +109,7 @@ for them.
 | Rule | Where |
 |---|---|
 | No video and no full frames ever leave the device or touch the SD card | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
-| Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo. |
+| Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo, and is told where the plate is so it keeps that sharp too. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
 | No collection in ME, NH, AR | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
 | Trustworthy time and place | A GPS lock means a fix under 3 s old with HDOP ≤ 5, and the sighting's time is the satellites' UTC time. Without a lock the plate is still saved at the **last known coordinate** (the geofence checks that spot too), flagged `gps_locked: false` with `gps_fix_age_s`, the age of that coordinate. The last good fix is kept on disk, so this works after a restart too. With no coordinate at all, nothing is read. `upload_without_gps_lock: false` restores the strict rule. |
@@ -222,6 +221,12 @@ uploads when you get home.
 The camera also keeps a daily tally of **miles driven, hours on, hours moving, hours reading plates and
 plates read**, and sends it with the uploads; the driver portal shows it next to the camera. It is
 totals only: no positions or routes (`device/metrics.py`).
+
+**The server tunes the camera.** When the camera starts with internet, it fetches a few bundles of settings (shutter,
+brightness, focus, how plates are read) and switches between them every 3 minutes. It reports how many plates each
+bundle found and read, and the server keeps what works best. Only the settings and limits listed in `device/tuning.py`
+can be changed this way: never where the camera may read, what is uploaded, or face blurring. To opt out,
+set `"server_tuning": false` in `config.json`.
 
 ## How you get paid
 

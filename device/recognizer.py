@@ -33,9 +33,13 @@ class PlateRead:
 
 class Recognizer:
     last_detections: int = 0  # plates detected in the last frame, readable or not (for field stats)
+    last_boxes: list = []     # their boxes (x1, y1, x2, y2)
 
     def read(self, frame) -> list[PlateRead]:  # pragma: no cover - interface
         raise NotImplementedError
+
+    def tune(self, cfg) -> None:
+        """Take up changed OCR settings (device/tuning.py)."""
 
 
 def mean_confidence(conf) -> float:
@@ -82,35 +86,62 @@ class ColorAndRedOcr:
         return mean_confidence(result.confidence)
 
 
+def padded(box, pad: float, width: int, height: int) -> tuple[int, int, int, int]:
+    """``box`` (x1, y1, x2, y2) grown by ``pad`` of its size on every side, inside the picture."""
+    x1, y1, x2, y2 = box
+    dx, dy = round((x2 - x1) * pad), round((y2 - y1) * pad)
+    return max(x1 - dx, 0), max(y1 - dy, 0), min(x2 + dx, width), min(y2 + dy, height)
+
+
 class FastAlprRecognizer(Recognizer):
     def __init__(self, detector_model: str, ocr_model: str, detector_conf: float = 0.4,
-                 red_channel: bool = True, large_model: bool = False):
+                 red_channel: bool = True, large_model: bool = False, pad: float = 0.0):
         from fast_alpr import ALPR  # heavy import, only when actually used
         from fast_alpr.default_ocr import DefaultOCR
 
-        ocr = None
-        if large_model:
+        self._load_ocr = lambda name: DefaultOCR(hub_ocr_model=name)
+        self._models = {}   # OCR models loaded so far
+        self._ocr_model = ocr_model
+        if not (large_model and self.prepare_large()):
+            large_model = False
+            self._models[ocr_model] = self._load_ocr(ocr_model)
+        self._use(large_model, red_channel, pad)
+        self._detector = ALPR(detector_model=detector_model, detector_conf_thresh=detector_conf, ocr=self._ocr).detector
+
+    def prepare_large(self) -> bool:
+        """Load the larger OCR model, downloading it the first time. False if that isn't possible now."""
+        if LARGE_OCR_MODEL not in self._models:
             try:
-                ocr = DefaultOCR(hub_ocr_model=LARGE_OCR_MODEL)
+                self._models[LARGE_OCR_MODEL] = self._load_ocr(LARGE_OCR_MODEL)
             except Exception as e:  # not downloaded yet and no network: keep reading plates
-                log.warning("larger OCR model not available (%s); using %s", e, ocr_model)
-        if ocr is None:
-            ocr = DefaultOCR(hub_ocr_model=ocr_model)
-        self._alpr = ALPR(detector_model=detector_model, detector_conf_thresh=detector_conf,
-                          ocr=ColorAndRedOcr(ocr) if red_channel else ocr)
+                log.warning("larger OCR model not available (%s); using %s", e, self._ocr_model)
+                return False
+        return True
+
+    def tune(self, cfg) -> None:
+        if not cfg.ocr_large_model and self._ocr_model not in self._models:
+            self._models[self._ocr_model] = self._load_ocr(self._ocr_model)
+        self._use(cfg.ocr_large_model and LARGE_OCR_MODEL in self._models, cfg.ocr_red_channel, cfg.ocr_pad)
+
+    def _use(self, large: bool, red_channel: bool, pad: float) -> None:
+        ocr = self._models[LARGE_OCR_MODEL if large else self._ocr_model]
+        self._ocr = ColorAndRedOcr(ocr) if red_channel else ocr
+        self._pad = pad
 
     def read(self, frame) -> list[PlateRead]:
         out = []
-        results = self._alpr.predict(frame)
-        self.last_detections = len(results)
-        for r in results:
-            if r.ocr is None:
-                continue
-            text = normalize_plate(r.ocr.text)
-            if not text:
-                continue
-            b = r.detection.bounding_box
-            out.append(PlateRead(text, mean_confidence(r.ocr.confidence), (b.x1, b.y1, b.x2, b.y2), r.ocr.region))
+        h, w = frame.shape[:2]
+        self.last_boxes = []
+        for d in self._detector.predict(frame):
+            b = d.bounding_box
+            box = (b.x1, b.y1, b.x2, b.y2)
+            self.last_boxes.append(box)
+            x1, y1, x2, y2 = padded(box, self._pad, w, h)
+            result = self._ocr.predict(frame[y1:y2, x1:x2])
+            text = normalize_plate(result.text) if result is not None else None
+            if text:
+                out.append(PlateRead(text, mean_confidence(result.confidence), box, result.region))
+        self.last_detections = len(self.last_boxes)
         return out
 
 
@@ -123,5 +154,6 @@ class ScriptedRecognizer(Recognizer):
     def read(self, frame) -> list[PlateRead]:
         reads = self.script.get(self.i, [])
         self.last_detections = len(reads)
+        self.last_boxes = [r.box for r in reads if r.box is not None]
         self.i += 1
         return reads

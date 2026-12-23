@@ -97,6 +97,7 @@ class DriveLog:
              "plates_saved_without_gps_lock": getattr(c, "queued_without_gps_lock", 0), "plates_repeat": c.duplicate,
              "plates_dropped": c.confirmed - saved, "drop_reasons": drop_reasons,
              "drop_examples": dict(getattr(c, "skip_examples", {})),
+             "reads_cut_off": getattr(c, "cut_off", 0),
              "photos": {"faces_blurred": getattr(c, "faces_blurred", 0),
                         "not_kept_no_face_check": getattr(c, "photos_no_face_check", 0)},
              "gps": self.gps, "frames_by_state": self.states, "upload": self.sync}
@@ -158,6 +159,8 @@ def verdict(d: dict) -> str:
     blocked = no_gps.get("frames_in_blocked_state", 0)
     if blocked:
         parts.append(f"{blocked} frames skipped in or near a blocked state")
+    if d.get("reads_cut_off"):
+        parts.append(f"{d['reads_cut_off']} reads ignored: plate at the top or bottom of the search area (many of these = check the camera aim)")
     ph = d.get("photos", {})
     if ph.get("not_kept_no_face_check"):
         parts.append(f"{ph['not_kept_no_face_check']} photos not kept: face blurring unavailable (check the install)")

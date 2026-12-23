@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from .geo import haversine_m
 
 FIELDS = ["utc", "lat", "lon", "speed_mps", "infer_ms", "detections", "reads", "confirmed",
-          "confirmed_ids", "gain", "luma", "focus_m", "zoom"]
+          "confirmed_ids", "gain", "luma", "focus_m", "zoom", "view"]
 
 
 class FieldLog:
@@ -37,7 +37,7 @@ class FieldLog:
 
     def write(self, *, fix, infer_ms: float, detections: int, reads: int, confirmed: list[str],
               gain: float | None, luma: float | None, utc: datetime | None = None,
-              focus_m: float | None = None, zoom: float | None = None):
+              focus_m: float | None = None, zoom: float | None = None, view: str = ""):
         self._w.writerow({
             "utc": (utc or datetime.now(timezone.utc)).isoformat(timespec="milliseconds"),
             "lat": f"{fix.lat:.6f}" if fix else "", "lon": f"{fix.lon:.6f}" if fix else "",
@@ -45,7 +45,8 @@ class FieldLog:
             "infer_ms": f"{infer_ms:.0f}", "detections": detections, "reads": reads,
             "confirmed": len(confirmed), "confirmed_ids": " ".join(self.plate_id(p) for p in confirmed),
             "gain": f"{gain:.2f}" if gain is not None else "", "luma": f"{luma:.0f}" if luma is not None else "",
-            "focus_m": f"{focus_m:.1f}" if focus_m is not None else "", "zoom": f"{zoom:.2f}" if zoom is not None else ""})
+            "focus_m": f"{focus_m:.1f}" if focus_m is not None else "", "zoom": f"{zoom:.2f}" if zoom is not None else "",
+            "view": view})
 
     def close(self):
         self._f.close()

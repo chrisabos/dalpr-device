@@ -1,12 +1,14 @@
 """Frame sources. Frames live in memory only; nothing here writes images to disk (the one
 vehicle crop per confirmed plate is made in ``consensus``/``photo``).
 
-Each source yields ``(t, frame)`` where ``t`` is seconds on the source's clock: wall
+Each source yields ``(t, frame, look)`` where ``t`` is seconds on the source's clock: wall
 (monotonic) time for live cameras, the video timeline for files, so a 10-minute clip
 can be processed faster than real time with consistent timestamps.
 
-Every source applies the region of interest (``roi``) before yielding, so the recogniser
-only ever sees the full-resolution crop where plates are expected.
+``look`` is the region of interest (``roi``) inside ``frame``, as a pixel rect (x, y, w, h): plates
+are only looked for in there, one full-resolution part at a time (``optics.views``). ``frame`` also has
+some picture above it (``photo_headroom``), so the photo of a plate near the top of ``look`` still
+shows the car. With photos off, ``frame`` is exactly the region of interest.
 """
 from __future__ import annotations
 
@@ -37,12 +39,26 @@ def rotated_rect(rect: tuple[int, int, int, int], width: int, height: int,
     return (width - x - w, height - y - h, w, h) if rotation else rect
 
 
-def crop(frame, roi: list[float] | None):
-    if not roi:
-        return frame
-    h, w = frame.shape[:2]
-    x, y, cw, ch = roi_pixels(roi, w, h)
-    return frame[y:y + ch, x:x + cw]
+def capture_rects(cfg, width: int, height: int, align: int = 2):
+    """(what to capture, the ROI inside it, the metering area inside it), pixel rects (x, y, w, h).
+
+    The captured part is the ROI plus ``photo_headroom`` of the picture's height above it, for photos.
+    """
+    x, y, w, h = roi_pixels(cfg.roi, width, height, align)
+    extra = max(0.0, cfg.photo_headroom) * height if cfg.save_photos else 0
+    top = max(0, y - int(extra) // align * align)
+    # Brightness is measured on the road, not on a bright sky that would turn the gain down and
+    # darken the plates. If the ROI has no such part (another lens), the whole ROI is measured.
+    mx, my, mw, mh = roi_pixels(cfg.meter_area, width, height)
+    x1, y1, x2, y2 = max(mx, x), max(my, y), min(mx + mw, x + w), min(my + mh, y + h)
+    meter = (x1 - x, y1 - top, x2 - x1, y2 - y1) if x2 - x1 >= 16 and y2 - y1 >= 16 else (0, y - top, w, h)
+    return (x, top, w, y + h - top), (0, y - top, w, h), meter
+
+
+def cut(frame, rect: tuple[int, int, int, int]):
+    """The part of ``frame`` inside ``rect`` (x, y, w, h). A view, no copy."""
+    x, y, w, h = rect
+    return frame[y:y + h, x:x + w]
 
 
 class GainController:
@@ -101,14 +117,18 @@ class OpenCvSource:
         import cv2
 
         self.cv2, self.live, self.cfg = cv2, live, cfg
-        self.roi = cfg.roi
         self.gain = None
         self.cap = cv2.VideoCapture(src)
         if not self.cap.isOpened():
             raise RuntimeError(f"cannot open video source {src!r}")
         self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
 
-    def frames(self) -> Iterator[tuple[float, object]]:
+    def _cut(self, frame):
+        h, w = frame.shape[:2]
+        rect, look, _ = capture_rects(self.cfg, w, h)
+        return cut(frame, rect), look
+
+    def frames(self) -> Iterator[tuple[float, object, tuple[int, int, int, int]]]:
         if self.live:
             ok_to_run = _throttle(self.cfg.process_fps)
             while True:
@@ -117,7 +137,7 @@ class OpenCvSource:
                     return
                 now = time.monotonic()
                 if ok_to_run(now):
-                    yield now, crop(frame, self.roi)
+                    yield now, *self._cut(frame)
         else:
             # Files: sample at process_fps on the video's own timeline (default 5/s), so results
             # don't depend on how fast this machine is.
@@ -128,12 +148,15 @@ class OpenCvSource:
                 if i % step == 0:
                     ok, frame = self.cap.retrieve()
                     if ok:
-                        yield i / self.fps, crop(frame, self.roi)
+                        yield i / self.fps, *self._cut(frame)
                 i += 1
 
     has_focus = False
 
     def set_lens(self, dioptres: float) -> None:  # webcams/files: no lens to drive
+        pass
+
+    def tune(self, cfg) -> None:  # nor a shutter
         pass
 
     def close(self):
@@ -143,8 +166,8 @@ class OpenCvSource:
 class PiCameraSource:
     """Raspberry Pi camera via Picamera2, configured for reading plates from a moving car.
 
-    * Full-resolution sensor mode; the ISP crops to the ROI (``ScalerCrop``) and outputs it at
-      native resolution, so no pixels are lost and full 12 MP frames never cross memory.
+    * Full-resolution sensor mode; the ISP crops to the ROI plus the photo headroom above it
+      (``ScalerCrop``) and outputs it at native resolution, so no pixels are lost and full 12 MP frames never cross memory.
     * With ``camera_rotation`` 180 (the enclosure's mounting) the matching sensor area is cropped and
       every frame is turned upright here, so detection, OCR, zoom and photos all see it the right way up.
     * Fixed fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue
@@ -162,7 +185,8 @@ class PiCameraSource:
         self.cfg = cfg
         self.cam = Picamera2()
         sw, sh = cfg.capture_size
-        x, y, w, h = rotated_rect(roi_pixels(cfg.roi, sw, sh, align=16), sw, sh, cfg.camera_rotation)
+        rect, self.look, self.meter = capture_rects(cfg, sw, sh, align=16)
+        x, y, w, h = rotated_rect(rect, sw, sh, cfg.camera_rotation)
         self.out_size = (w, h)
         vc = self.cam.create_video_configuration(
             main={"size": (w, h), "format": "RGB888"},  # BGR byte order, as OpenCV/fast-alpr expect
@@ -188,9 +212,16 @@ class PiCameraSource:
         if self.has_focus:
             self.cam.set_controls({"LensPosition": float(dioptres)})
 
-    def frames(self) -> Iterator[tuple[float, object]]:
+    def tune(self, cfg) -> None:
+        """Take up a changed shutter and brightness (device/tuning.py). Focus goes through ``set_lens``."""
+        self.gain.target = cfg.target_luma
+        self.cam.set_controls({"ExposureTime": int(cfg.shutter_us)})
+
+    def frames(self) -> Iterator[tuple[float, object, tuple[int, int, int, int]]]:
         import cv2
 
+        # Measured before the picture is turned.
+        metered = rotated_rect(self.meter, *self.out_size, self.cfg.camera_rotation)
         ok_to_run = _throttle(self.cfg.process_fps)
         n = 0
         while True:
@@ -198,9 +229,9 @@ class PiCameraSource:
             now = time.monotonic()
             n += 1
             if n % 5 == 0:  # adjust gain a few times a second
-                self.cam.set_controls({"AnalogueGain": self.gain.update(mean_luma(frame))})
+                self.cam.set_controls({"AnalogueGain": self.gain.update(mean_luma(cut(frame, metered)))})
             if ok_to_run(now):
-                yield now, cv2.rotate(frame, cv2.ROTATE_180) if self.cfg.camera_rotation else frame
+                yield now, cv2.rotate(frame, cv2.ROTATE_180) if self.cfg.camera_rotation else frame, self.look
 
     def close(self):
         self.cam.stop()
