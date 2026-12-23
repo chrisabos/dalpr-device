@@ -34,6 +34,7 @@ def client(tmp_path, monkeypatch):
     from app import auth, models  # noqa: F401
     from app.config import settings
     monkeypatch.setattr(settings, "photo_dir", str(tmp_path / "photos"))
+    monkeypatch.setattr(settings, "training_dir", str(tmp_path / "training"), raising=False)
     from app.db import Base
     from app.main import app
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -124,13 +125,12 @@ def test_device_and_backend_normalise_identically(client):
     assert res[0]["result"] == "accepted"
 
 
-def test_training_photo_reaches_the_training_store_and_nothing_else(client, tmp_path, monkeypatch):
+def test_training_photo_reaches_the_training_store_and_nothing_else(client, monkeypatch):
     import cv2
     import numpy as np
     from app.config import settings
     if not hasattr(settings, "training_frames_max"):
         pytest.skip("this backend has no training photos yet")
-    monkeypatch.setattr(settings, "training_dir", str(tmp_path / "training"))
     from app import auth, main
     from app.models import Role
 
