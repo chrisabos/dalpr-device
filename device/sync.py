@@ -305,7 +305,7 @@ class Syncer:
         if not days:
             return
         try:
-            t.send_metrics(days)
+            answer = t.send_metrics(days)
         except Unavailable as e:
             log.info("metrics upload paused: %s", e)
             return
@@ -318,6 +318,7 @@ class Syncer:
             log.warning("server refused metrics, retrying in an hour: %s", e)
             self._metrics_paused_until = time.monotonic() + 3600
             return
+        self.metrics.configure(answer)
         self.metrics.mark_sent(days)
         summary["metrics_days"] = len(days)
 

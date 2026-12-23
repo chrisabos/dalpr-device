@@ -1,14 +1,16 @@
 """Miles driven and hours online, kept per day and sent to the backend.
 
-``run`` ticks this once per camera frame. It keeps two running totals per UTC day:
+``run`` ticks this once per camera frame. It keeps running totals per day:
 
 * ``meters``: distance driven, from GPS. Only fresh, precise fixes count, and only once the car has
   moved ``MIN_STEP_M`` from the last counted point, so a parked car's GPS wander adds nothing. A jump
   faster than ``MAX_SPEED_MPS`` (a bad fix) is not counted, and nor is a gap with no fix longer than
   ``MAX_GAP_S`` (the route in between is unknown).
 * ``online_s``: seconds the camera service was running.
-* ``moving_s``: of those, seconds the car was moving (GPS speed of at least ``MOVING_MPS``), so a
-  camera left running in a parked car shows up as online hours with no moving hours.
+* ``moving_s``: of those, seconds spent driving: the car was moving (GPS speed of at least
+  ``MOVING_MPS``) or in a short stop such as a red light. A stop counts once the car has driven
+  ``RESUME_M`` away from it, if it lasted no more than ``max_stop_s``. A longer stop counts as parked,
+  all of it, so a camera left running in a parked car shows online hours with no driving hours.
 * ``reading_s``: seconds plates were being read (GPS fix good, outside blocked states).
 * ``plates_confirmed`` / ``plates_saved``: plates read for sure, and kept for upload. Per hour of
   reading, these show how well capture is working.
@@ -17,6 +19,9 @@ Totals only: never positions. They live in ``$ALPR_HOME/metrics.json`` (rewritte
 seconds, so pulling the power loses at most that much) and go to ``POST /v1/device/metrics`` after the
 sightings. The server keeps the larger of what it has and what it is sent for each day, so resending
 is harmless and nothing is lost if an upload fails.
+
+The server's answer carries the time zone days are counted in, so a day ends at local midnight, and
+``max_stop_s``. Both are kept in the file. Until a server sends a time zone, days are UTC days.
 """
 from __future__ import annotations
 
@@ -27,12 +32,15 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 MIN_STEP_M = 20.0        # ignore GPS wander below this while parked or crawling
 MAX_SPEED_MPS = 70.0     # ~157 mph: anything faster between two fixes is a bad fix
 MAX_GAP_S = 600.0        # longer without a usable fix: don't guess the distance in between
 MOVING_MPS = 2.2         # 5 mph
 MOVED_RECENTLY_S = 30.0  # no speed from the receiver: moving if a step was counted this recently
+MAX_STOP_S = 300.0       # a stop up to this long is part of the drive (the server can change it)
+RESUME_M = 50.0          # a stop is over once the car is this far away: GPS wander while parked isn't
 MAX_TICK_S = 120.0       # a longer pause between frames counts as this much online time at most
 WRITE_EVERY_S = 10.0
 KEEP_DAYS = 400          # days kept on the device
@@ -58,6 +66,12 @@ class Metrics:
         self.clock, self.mono = clock, mono
         self.days: dict[str, dict] = {}
         self.acked: dict[str, list] = {}
+        self.max_stop_s = MAX_STOP_S
+        self.timezone: str | None = None  # IANA name from the server; None: UTC days
+        self._tz = timezone.utc
+        self._stop = None        # [(lat, lon) or None, seconds] of the stop the car is in
+        self._was_moving = False
+        self._last_pos = None    # (lat, lon) of the last good fix
         self._anchor = None      # (lat, lon, mono time) of the last counted point
         self._last_fix_at = None
         self._last_tick = None
@@ -78,8 +92,7 @@ class Metrics:
             if self._last_tick is not None:
                 dt = min(max(now - self._last_tick, 0.0), MAX_TICK_S)
                 day["online_s"] += dt
-                if self._moving(fix, now):
-                    day["moving_s"] += dt
+                self._drive(fix, day, dt, now)
                 if reading:
                     day["reading_s"] += dt
             self._last_tick = now
@@ -88,6 +101,39 @@ class Metrics:
                     day["plates_confirmed"] += max(confirmed - self._plates[0], 0)
                     day["plates_saved"] += max(saved - self._plates[1], 0)
                 self._plates = (confirmed, saved)
+
+    def _drive(self, fix, day: dict, dt: float, now: float) -> None:
+        """Count moving time now, and a short stop once the car has driven away from it."""
+        moving, pos = self._moving(fix, now), (fix.lat, fix.lon) if self._fresh(fix) else None
+        if moving:
+            day["moving_s"] += dt
+        elif self._stop is not None:
+            self._stop[1] += dt
+        elif self._was_moving:
+            self._stop = [pos or self._last_pos, dt]
+        if self._stop is not None and pos is not None:
+            if self._stop[0] is None:
+                self._stop[0] = pos
+            elif moving and haversine_m(*self._stop[0], *pos) >= RESUME_M:
+                if self._stop[1] <= self.max_stop_s:
+                    day["moving_s"] += self._stop[1]
+                self._stop = None
+        self._was_moving = moving
+        self._last_pos = pos or self._last_pos
+
+    def configure(self, answer) -> None:
+        """Take the time zone and longest stop from the server's answer. Anything unusable is ignored."""
+        if not isinstance(answer, dict):
+            return
+        zone, stop = answer.get("timezone"), answer.get("max_stop_s")
+        with self._lock:
+            if isinstance(zone, str):
+                try:
+                    self._tz, self.timezone = ZoneInfo(zone), zone
+                except (OSError, ValueError, KeyError):  # unknown name, or no time zone data on this system
+                    pass
+            if isinstance(stop, (int, float)) and not isinstance(stop, bool) and 0 <= stop <= 3600:
+                self.max_stop_s = float(stop)
 
     def _fresh(self, fix) -> bool:
         return (fix is not None and self.mono() - fix.at <= self.max_fix_age_s
@@ -120,7 +166,7 @@ class Metrics:
                 self._last_step = now
 
     def _day(self) -> dict:
-        key = datetime.fromtimestamp(self.clock(), timezone.utc).date().isoformat()
+        key = datetime.fromtimestamp(self.clock(), self._tz).date().isoformat()
         return self.days.setdefault(key, {f: 0.0 if f.endswith("_s") or f == "meters" else 0 for f in FIELDS})
 
     # ---------------------------------------------------------------- output
@@ -158,7 +204,7 @@ class Metrics:
             keep = sorted(self.days)[-KEEP_DAYS:]
             self.days = {k: self.days[k] for k in keep}
             self.acked = {k: v for k, v in self.acked.items() if k in self.days}
-            text = json.dumps({"version": 1, "days": self.days, "acked": self.acked}, indent=1)
+            text = json.dumps({"version": 1, "timezone": self.timezone, "max_stop_s": self.max_stop_s, "days": self.days, "acked": self.acked}, indent=1)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
@@ -172,6 +218,7 @@ class Metrics:
             data = json.loads(self.path.read_text())
         except (OSError, ValueError):
             return
+        self.configure(data)
         for k, v in (data.get("days") or {}).items():
             try:
                 self.days[str(k)] = {f: (float if f.endswith("_s") or f == "meters" else int)(v.get(f, 0))
