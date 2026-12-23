@@ -61,6 +61,18 @@ def plate_in_crop(box, frame_w: int, frame_h: int, context: float = 4.0) -> tupl
     return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
 
 
+def plate_box_header(plate_box, crop) -> str | None:
+    """Where the plate is in the photo, as fractions of it ("x1,y1,x2,y2"), so it holds at any size.
+
+    Sent with the photo: without it the server's face check could blur a plate it takes for a face.
+    """
+    if plate_box is None or crop is None:
+        return None
+    h, w = crop.shape[:2]
+    x1, y1, x2, y2 = plate_box
+    return ",".join(f"{min(1.0, max(0.0, v)):.4f}" for v in (x1 / w, y1 / h, x2 / w, y2 / h))
+
+
 def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70) -> tuple[bytes | None, int]:
     """Blur faces in ``crop`` (keeping ``plate_box`` sharp), then encode. Returns (jpeg, faces blurred).
 

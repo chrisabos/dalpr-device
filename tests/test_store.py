@@ -46,7 +46,7 @@ def test_photo_waits_for_acceptance_then_is_deleted_after_upload(store):
     batch = store.next_batch(10, now=NOW.timestamp())
     store.apply_results(batch, [{"index": 0, "result": "accepted", "sighting_id": "srv1"}], now=NOW.timestamp())
     [p] = store.next_photos(10)
-    assert p == {"id": sid, "server_id": "srv1", "jpeg": b"jpeg"}
+    assert p == {"id": sid, "server_id": "srv1", "jpeg": b"jpeg", "plate_box": None}
     # The sent sighting row is purged after the dedupe window; the photo waits for upload.
     store.purge(now=(NOW + timedelta(minutes=11)).timestamp())
     assert store.next_photos(10)
@@ -69,7 +69,7 @@ def test_photo_kept_when_the_server_already_had_this_very_sighting(store):
     store.mark_attempt_failed(batch)
     store.apply_results(batch, [{"index": 0, "result": "duplicate", "sighting_id": "srv1",
                                  "reason": "client_report_id already submitted"}], now=NOW.timestamp())
-    assert store.next_photos(10) == [{"id": sid, "server_id": "srv1", "jpeg": b"jpeg"}]
+    assert store.next_photos(10) == [{"id": sid, "server_id": "srv1", "jpeg": b"jpeg", "plate_box": None}]
     assert store.next_batch(10, now=NOW.timestamp()) == []
 
 
@@ -151,3 +151,17 @@ def test_old_queue_gets_the_gps_lock_columns(tmp_path):
     s = Store(path)
     [b] = s.next_batch(10, now=NOW.timestamp())
     assert b["gps_locked"] is True and b["gps_fix_age_s"] is None
+
+
+def test_queue_from_before_plate_boxes_still_works(tmp_path):
+    path = tmp_path / "q.db"
+    s = Store(path)
+    _, sid = add(s, photo=b"old")
+    s.db.execute("ALTER TABLE photos DROP COLUMN plate_box")
+    s.db.close()
+    s = Store(path)
+    add(s, plate="NEW1", photo=b"new")
+    batch = s.next_batch(10, now=NOW.timestamp())
+    s.apply_results(batch, [{"index": i, "result": "accepted", "sighting_id": f"s{i}"} for i in range(2)],
+                    now=NOW.timestamp())
+    assert [(p["jpeg"], p["plate_box"]) for p in s.next_photos(10)] == [(b"old", None), (b"new", None)]

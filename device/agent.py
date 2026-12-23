@@ -254,14 +254,15 @@ class Agent:
                 self.counters.skip(where.why, where.gps_state)
                 log.warning("confirmed plate dropped: %s", where.why)
                 continue
-            jpeg = None
+            jpeg = plate_box = None
             if self.cfg.save_photos and c.photo is not None:
                 from .faces import FaceCheckUnavailable
-                from .photo import make_photo
+                from .photo import make_photo, plate_box_header
                 try:
                     # Faces are blurred here, before the photo exists anywhere but in memory.
                     jpeg, faces = make_photo(c.photo, c.photo_plate, self.cfg.photo_max_width,
                                              self.cfg.photo_jpeg_quality)
+                    plate_box = plate_box_header(c.photo_plate, c.photo)
                     if faces:
                         self.counters.faces_blurred += faces
                 except FaceCheckUnavailable as e:  # no face check, no photo; the sighting still counts
@@ -270,7 +271,7 @@ class Agent:
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
             result, _ = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
-                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s)
+                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s, plate_box=plate_box)
             if result == "duplicate":
                 self.counters.duplicate += 1
             else:

@@ -67,10 +67,13 @@ class HttpTransport(Transport):
         return self._key() if callable(self._key) else self._key
 
     def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None,
-                 raw: bytes | None = None, content_type: str = "application/json"):
+                 raw: bytes | None = None, content_type: str = "application/json",
+                 headers: dict | None = None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", content_type)
+        for name, value in (headers or {}).items():
+            req.add_header(name, value)
         key = self.api_key
         if key:
             req.add_header("X-API-Key", key)
@@ -98,9 +101,13 @@ class HttpTransport(Transport):
     def submit(self, sightings: list[dict]) -> list[dict]:
         return self._request("POST", "/v1/sightings", {"sightings": sightings})
 
-    def upload_photo(self, server_id: str, jpeg: bytes) -> dict:
-        """Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change."""
-        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg")
+    def upload_photo(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
+        """``plate_box`` tells the server's own face check where the plate is, so it keeps it sharp.
+
+        Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change.
+        """
+        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
+                             headers={"X-Plate-Box": plate_box} if plate_box else None)
 
     def send_metrics(self, days: list[dict]) -> dict:
         """Per-day miles and online time (device/metrics.py). Raises like submit."""
@@ -263,7 +270,7 @@ class Syncer:
         for p in self.store.next_photos(self.photos_per_sync):
             self._busy()
             try:
-                t.upload_photo(p["server_id"], p["jpeg"])
+                t.upload_photo(p["server_id"], p["jpeg"], p["plate_box"])
             except Unavailable as e:
                 log.info("photo upload paused: %s", e)
                 return
