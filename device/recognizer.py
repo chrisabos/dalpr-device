@@ -45,11 +45,25 @@ def mean_confidence(conf) -> float:
     return float(conf)
 
 
+def muted_red(plate):
+    """The red channel of a BGR plate crop with light tones pushed to white, as a 3-channel image.
+
+    Orange and red artwork is light in the red channel. Stretching the contrast and then turning
+    everything above two thirds brightness white clears most of what is left of it.
+    """
+    import numpy as np
+
+    red = plate[:, :, 2].astype(np.float32)
+    dark, light = np.percentile(red, (2, 98))
+    out = (red - dark) * (255.0 / max(light - dark, 1.0)) * 1.5
+    return np.clip(out, 0, 255).astype(np.uint8)[:, :, None].repeat(3, axis=2)
+
+
 class ColorAndRedOcr:
     """Reads each plate crop twice, in colour and through the red channel, and keeps the surer read.
 
     Artwork behind the characters (Georgia's peach) confuses the OCR. In the red channel orange and
-    red fade towards white while black characters stay black. Red alone is worse on states with
+    red fade towards white (see ``muted_red``) while black characters stay black. Red alone is worse on states with
     coloured characters, so it only wins when its read is a valid plate and more confident.
     """
 
@@ -58,7 +72,7 @@ class ColorAndRedOcr:
 
     def predict(self, plate):
         color = self._ocr.predict(plate)
-        red = self._ocr.predict(plate[:, :, [2, 2, 2]])  # BGR
+        red = self._ocr.predict(muted_red(plate))
         return red if self._score(red) > self._score(color) else color
 
     @staticmethod
