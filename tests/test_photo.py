@@ -171,3 +171,23 @@ def test_agent_photo_goes_through_face_blur(monkeypatch):
         agent.process(frame, i * 0.2)
     assert seen and seen[0][1] == 400        # ran on the full-resolution crop, before shrinking
     assert agent.counters.faces_blurred == 1
+
+
+def test_plate_box_header_is_relative_to_the_photo():
+    from device.photo import plate_box_header
+    crop = np.zeros((240, 400, 3), np.uint8)
+    assert plate_box_header((150, 150, 250, 190), crop) == "0.3750,0.6250,0.6250,0.7917"
+    assert plate_box_header(None, crop) is None
+
+
+def test_agent_queues_the_plate_box_with_the_photo(monkeypatch):
+    monkeypatch.setattr(faces, "detect", lambda img: [])
+    frame = np.full((600, 1000, 3), 128, np.uint8)
+    rec = ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, (450, 400, 550, 440))] for i in range(3)})
+    store = Store(":memory:")
+    agent = Agent(Config(save_photos=True), rec, StaticGps(*AUSTIN), store)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    [box] = [r[0] for r in store.db.execute("SELECT plate_box FROM photos")]
+    x1, y1, x2, y2 = (float(v) for v in box.split(","))
+    assert abs(x2 - x1 - 0.25) < 0.01 and abs((y1 + y2) / 2 - 0.7) < 0.01

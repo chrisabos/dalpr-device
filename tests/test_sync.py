@@ -107,7 +107,7 @@ class FakeHttp(Fake):
         self.calls.append(sightings)
         return [{"index": i, "result": "accepted", "sighting_id": f"s{i}"} for i in range(len(sightings))]
 
-    def upload_photo(self, server_id, jpeg):
+    def upload_photo(self, server_id, jpeg, plate_box=None):
         if self.photo_fail:
             raise self.photo_fail
         self.photos.append((server_id, jpeg))

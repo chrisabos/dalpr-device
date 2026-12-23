@@ -112,9 +112,13 @@ class HttpTransport(Transport):
     def submit(self, sightings: list[dict]) -> list[dict]:
         return self._request("POST", "/v1/sightings", {"sightings": sightings})
 
-    def upload_photo(self, server_id: str, jpeg: bytes) -> dict:
-        """Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change."""
-        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg")
+    def upload_photo(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
+        """``plate_box`` tells the server's own face check where the plate is, so it keeps it sharp.
+
+        Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change.
+        """
+        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
+                             headers={"X-Plate-Box": plate_box} if plate_box else None)
 
     def upload_training_photo(self, photo_id: str, state: str, jpeg: bytes) -> dict:
         """{"result": "stored" | "already_stored" | "not_kept", "reason"}. Raises like submit."""
@@ -292,7 +296,7 @@ class Syncer:
         for p in self.store.next_photos(self.photos_per_sync):
             self._busy()
             try:
-                t.upload_photo(p["server_id"], p["jpeg"])
+                t.upload_photo(p["server_id"], p["jpeg"], p["plate_box"])
             except Unavailable as e:
                 log.info("photo upload paused: %s", e)
                 return
