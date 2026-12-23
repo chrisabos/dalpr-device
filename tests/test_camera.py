@@ -32,25 +32,6 @@ def test_capture_adds_headroom_above_the_roi_for_photos():
     assert capture_rects(Config(roi=[0, 0.05, 1, 0.5]), 1000, 1000)[:2] == ((0, 0, 1000, 550), (0, 50, 1000, 500))
 
 
-def test_training_photos_capture_the_whole_picture_and_move_nothing_else():
-    off, on = Config(), Config(training_photo_every_s=60)
-    (ox, oy, _, _), look0, meter0 = capture_rects(off, 4608, 2592, 16)
-    rect, look, meter = capture_rects(on, 4608, 2592, 16)
-    assert rect == (0, 0, 4608, 2592)
-    for a, b in ((look0, look), (meter0, meter)):   # the same part of the scene is read and metered
-        assert (a[0] + ox, a[1] + oy, *a[2:]) == b
-
-
-@pytest.mark.parametrize("rotation", [180, 0])
-def test_pi_camera_gives_the_whole_upright_picture_for_training(picam, monkeypatch, rotation):
-    upright = np.random.default_rng(0).integers(0, 255, (320, 640, 3), np.uint8)
-    monkeypatch.setattr(picam, "scene", upright[::-1, ::-1] if rotation else upright)
-    cfg = Config(capture_size=[640, 320], camera_rotation=rotation, training_photo_every_s=60)
-    _, frame, look = next(PiCameraSource(cfg).frames())
-    x, y, w, h = roi_pixels(cfg.roi, 640, 320, align=16)
-    assert (frame == upright).all() and (cut(frame, look) == upright[y:y + h, x:x + w]).all()
-
-
 def test_cut_keeps_native_pixels():
     f = np.arange(100 * 200 * 3, dtype=np.uint32).reshape(100, 200, 3)
     c = cut(f, (50, 50, 100, 50))

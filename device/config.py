@@ -132,13 +132,6 @@ class Config:
     photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
-    # --- training photos (see device/training.py): the whole picture, not plate reads. Off by default ---
-    training_photo_every_s: float = 0.0     # seconds between photos while driving (60 = one a minute); 0 = off
-    training_photo_max_width: int = 2304    # px; half the sensor's width, about 0.5 to 1 MB per photo
-    training_photo_jpeg_quality: int = 80
-    training_photos_max_queued: int = 300   # waiting for upload; the oldest is dropped when full (about 5 h of driving)
-    training_photos_per_sync: int = 20      # uploads per sync cycle, after everything else
-
     # --- GPS ---
     max_fix_age_s: float = 3.0          # older fix => no GPS lock
     max_hdop: float = 5.0               # worse precision => no GPS lock
@@ -214,17 +207,6 @@ class Config:
         p.parent.mkdir(parents=True, exist_ok=True)
         defaults = asdict(type(self)())
         p.write_text(json.dumps({k: v for k, v in asdict(self).items() if v != defaults[k]}, indent=2))
-        return p
-
-    def set_saved(self, **values) -> Path:
-        """Change only these settings in config.json and leave the rest of the file as it is."""
-        p = Path(self.home) / "config.json"
-        data = json.loads(p.read_text()) if p.exists() else {}
-        data.update(values)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2))
-        os.replace(tmp, p)
         return p
 
     # --- API key: stored separately, owner-read-only ---

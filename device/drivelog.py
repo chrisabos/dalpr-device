@@ -75,11 +75,6 @@ class DriveLog:
         s["photos_uploaded"] = s.get("photos_uploaded", 0) + summary.get("photos", 0)
         if summary.get("photos_dropped"):
             s["photos_dropped"] = s.get("photos_dropped", 0) + summary["photos_dropped"]
-        for k in ("training_photos", "training_photos_dropped"):
-            if summary.get(k):
-                s[k] = s.get(k, 0) + summary[k]
-        if summary.get("training_photos_dropped_why"):
-            s["training_photos_dropped_why"] = summary["training_photos_dropped_why"]
         for k, v in summary.get("results", {}).items():
             s["results"][k] = s["results"].get(k, 0) + v
         for k, v in summary.get("rejected_reasons", {}).items():

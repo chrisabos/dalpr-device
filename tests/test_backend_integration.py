@@ -125,31 +125,6 @@ def test_device_and_backend_normalise_identically(client):
     assert res[0]["result"] == "accepted"
 
 
-def test_training_photo_reaches_the_training_store_and_nothing_else(client, monkeypatch):
-    import cv2
-    import numpy as np
-    from app.config import settings
-    if not hasattr(settings, "training_frames_max"):
-        pytest.skip("this backend has no training photos yet")
-    from app import auth, main
-    from app.models import Role
-
-    class Driver:   # a driver calling with a paired camera's key
-        id, role, device = "d1", Role.contributor, object()
-    store = Store(":memory:")
-    img = cv2.imencode(".jpg", np.full((1296, 2304, 3), 90, np.uint8))[1].tobytes()
-    store.add_training_photo(img, "TX", 0.0, 10)
-    monkeypatch.setitem(client.app.dependency_overrides, main.contributor, lambda: Driver)
-    http = HttpTransport("http://backend", "k", opener=opener_for(client))
-    p = store.next_training_photo()
-    http.upload_training_photo(p["id"], p["state"], p["jpeg"])     # stored, but pretend the reply was lost
-    assert Syncer(store, [http]).sync_once()["training_photos"] == 1
-    assert store.next_training_photo() is None
-    admin = {"X-API-Key": "test-admin"}
-    assert client.get("/v1/admin/training/frames", headers=admin).json()["total"] == 1
-    assert client.get("/v1/admin/sightings/recent", headers=admin).json() == []
-
-
 def test_photo_reaches_the_buyer(client):
     import numpy as np
     key = client.post("/v1/contributors", json={"email": "p@example.com"}).json()["api_key"]

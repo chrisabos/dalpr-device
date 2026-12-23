@@ -105,21 +105,14 @@ def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70) ->
     return encode_jpeg(img, max_width, quality), n
 
 
-def shrink(img, max_width: int):
-    """``img`` at most ``max_width`` wide; the same array if it already is."""
-    import cv2
-
-    h, w = img.shape[:2]
-    if w <= max_width:
-        return img
-    return cv2.resize(img, (max_width, max(1, round(h * max_width / w))), interpolation=cv2.INTER_AREA)
-
-
 def encode_jpeg(img, max_width: int = 640, quality: int = 70) -> bytes | None:
     if img is None:
         return None
     import cv2
 
-    ok, buf = cv2.imencode(".jpg", shrink(img, max_width), [cv2.IMWRITE_JPEG_QUALITY, int(quality),
+    h, w = img.shape[:2]
+    if w > max_width:
+        img = cv2.resize(img, (max_width, max(1, round(h * max_width / w))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, int(quality),
                                          cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     return buf.tobytes() if ok else None

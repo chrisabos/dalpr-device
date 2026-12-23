@@ -191,3 +191,15 @@ def test_agent_queues_the_plate_box_with_the_photo(monkeypatch):
     [box] = [r[0] for r in store.db.execute("SELECT plate_box FROM photos")]
     x1, y1, x2, y2 = (float(v) for v in box.split(","))
     assert abs(x2 - x1 - 0.25) < 0.01 and abs((y1 + y2) / 2 - 0.7) < 0.01
+
+
+def test_upload_sends_the_photo_and_where_the_plate_is():
+    """Runs without the backend, unlike tests/test_backend_integration.py."""
+    import io
+    from device.sync import HttpTransport
+    sent = []
+    t = HttpTransport("https://example", "k", opener=lambda req, timeout=None: (sent.append(req), io.BytesIO(b"{}"))[1])
+    t.upload_photo("s1", b"jpeg", "0.1,0.2,0.3,0.4")
+    t.upload_photo("s2", b"jpeg")
+    assert sent[0].data == b"jpeg" and sent[0].get_header("X-plate-box") == "0.1,0.2,0.3,0.4"
+    assert sent[1].get_header("X-plate-box") is None
