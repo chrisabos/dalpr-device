@@ -6,14 +6,16 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .capture import cut
 from .config import Config
 from .consensus import Consensus
 from .geofence import Geofence
 from .gps import GpsSource
+from .photo import cut_off
 from .recognizer import Recognizer
 from .store import Store
 from .sync import Syncer
@@ -56,6 +58,7 @@ class Counters:
     queued: int = 0
     queued_without_gps_lock: int = 0   # saved with the last known coordinate, flagged gps_locked=false
     duplicate: int = 0
+    cut_off: int = 0                # reads dropped because the plate touched the top or bottom of the ROI
     faces_blurred: int = 0          # faces obscured in kept photos (device/faces.py)
     photos_no_face_check: int = 0   # photos not kept because the face check couldn't run
     skipped: dict = field(default_factory=dict)
@@ -226,12 +229,29 @@ class Agent:
             "fix_age_s": round(fix.age(), 1), "hdop": fix.hdop, "has_utc": fix.utc is not None}
         return Where(why, gps_state, pos, state, when)
 
-    def process(self, frame, t: float, utc_override: datetime | None = None) -> list[tuple[str, str]]:
-        """Run one frame. ``t`` is the source clock in seconds. Returns [(plate, result)]."""
+    def process(self, frame, t: float, utc_override: datetime | None = None, view=None,
+                area=None) -> list[tuple[str, str]]:
+        """Run one frame. ``t`` is the source clock in seconds. Returns [(plate, result)].
+
+        Plates are read only in ``view``, a pixel rect (x, y, w, h) of ``frame`` (default: all of
+        it); photos may use the rest of ``frame``. ``area`` is everything the views cover between
+        them. A plate cut by the edge of ``view`` is not used: another view or frame shows it whole.
+        If it was at the top or bottom of ``area`` it is counted, as that hints at a badly aimed camera.
+        """
         self.counters.frames += 1
+        if frame is not None:
+            view = view or (0, 0, frame.shape[1], frame.shape[0])
+            area = area or view
         t0 = time.perf_counter()
-        reads = self.rec.read(frame)
+        reads = self.rec.read(frame if frame is None else cut(frame, view))
         infer_ms = (time.perf_counter() - t0) * 1000
+        if frame is not None:
+            x, y = view[:2]
+            reads = [r if r.box is None else replace(r, box=(r.box[0] + x, r.box[1] + y, r.box[2] + x, r.box[3] + y))
+                     for r in reads]
+            cut_reads = [r for r in reads if cut_off(r.box, view)]
+            self.counters.cut_off += sum(cut_off(r.box, area, sides=False) for r in cut_reads)
+            reads = [r for r in reads if r not in cut_reads]
         # Voting can save a plate a moment after it was read, so the place and time are taken now.
         where = self._where(utc_override) if reads else None
         confirmed = self.consensus.update(reads, t, frame, context=where)

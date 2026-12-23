@@ -296,7 +296,7 @@ def cmd_run(cfg, a):
 
     store = _store(cfg)
     if a.full_frame:
-        cfg.roi = None
+        cfg.roi, cfg.side_views = None, False
         cfg.focus_mode = "fixed"  # bench tests: whole frame, focus at lens_position, no zoom
     if a.fixed_focus:
         cfg.focus_mode = "fixed"
@@ -353,8 +353,8 @@ def cmd_run(cfg, a):
     if a.field_log:
         from .fieldlog import FieldLog
         flog = FieldLog(a.field_log)
-    from .capture import mean_luma
-    from .optics import FocusPlanner, zoom_crop
+    from .capture import cut, mean_luma
+    from .optics import FocusPlanner, views
     planner, applied = FocusPlanner(cfg), {"o": None}
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
@@ -364,7 +364,7 @@ def cmd_run(cfg, a):
     fps_t0 = time.monotonic()
     gps_warned = 0.0
     try:
-        for t, frame in source.frames():
+        for t, picture, look in source.frames():
             if stop["flag"]:
                 break
             if park.parked():
@@ -386,7 +386,6 @@ def cmd_run(cfg, a):
                     source.set_lens(optics.lens_position)
                 applied["o"] = optics
                 logging.debug("optics: %s %.1f m, zoom %.2f", optics.mode, optics.distance_m, optics.zoom)
-            frame = zoom_crop(frame, optics.zoom, cfg.zoom_anchor)
             beat.beat(fix.speed_mps if fix else None)
             drive.gps_tick(fix, cfg.max_fix_age_s, cfg.max_hdop, getattr(gps, "sats_used", None))
             why = agent.gate()
@@ -421,7 +420,10 @@ def cmd_run(cfg, a):
                     logging.warning("no GPS lock: plates are saved at the last known coordinate, flagged")
             utc = start_utc + timedelta(seconds=t) if is_file else None
             confirmed_before = agent.counters.confirmed
-            agent.process(frame, t, utc)
+            # Each frame reads one part of the ROI: the middle, or one side. Photos use the whole picture.
+            parts = views(cfg, look, optics.zoom)
+            view_name, view = parts[agent.counters.frames % len(parts)]
+            agent.process(picture, t, utc, view=view, area=look)
             if agent.counters.confirmed > confirmed_before:
                 beat.plate()
                 drive.write(force=True)
@@ -431,7 +433,7 @@ def cmd_run(cfg, a):
                 lf, g = agent.last_frame, getattr(source, "gain", None)
                 flog.write(fix=gps.latest(), infer_ms=lf["infer_ms"], detections=lf["detections"],
                            reads=lf["reads"], confirmed=lf["confirmed"], gain=g.gain if g else None,
-                           luma=mean_luma(frame), utc=utc,
+                           luma=mean_luma(cut(picture, view)), utc=utc, view=view_name,
                            focus_m=optics.distance_m if optics.lens_position is not None else None, zoom=optics.zoom)
             if agent.counters.frames % 300 == 0:
                 logging.info("%.1f frames/s processed", 300 / max(time.monotonic() - fps_t0, 1e-9))
@@ -459,8 +461,8 @@ def cmd_run(cfg, a):
         drive.close(store.stats())
         c = agent.counters
         print(json.dumps({"frames": c.frames, "confirmed": c.confirmed, "queued": c.queued,
-                          "duplicate": c.duplicate, "skipped": c.skipped, "faces_blurred": c.faces_blurred,
-                          "photos_no_face_check": c.photos_no_face_check, "queue": store.stats()}, indent=2))
+                          "duplicate": c.duplicate, "skipped": c.skipped, "reads_cut_off": c.cut_off,
+                          "faces_blurred": c.faces_blurred, "photos_no_face_check": c.photos_no_face_check, "queue": store.stats()}, indent=2))
     if park_result == "car_on":
         return 0  # car back on before the upload finished: systemd restarts the service and reading resumes
     if parked and cfg.park_poweroff and not a.no_poweroff:

@@ -38,6 +38,24 @@ def context_box(box, frame_w: int, frame_h: int, context: float = 4.0) -> tuple[
     return nx1, ny1, nx2, ny2
 
 
+def cut_off(box, rect: tuple[int, int, int, int], sides: bool = True) -> bool:
+    """Does this plate box touch the edge of ``rect`` (x, y, w, h), the part of the picture it was
+    read in? Then some of the plate is probably outside, and a plate read from half its characters
+    is a wrong plate.
+
+    The detector works on a shrunken picture, so its boxes are only good to a few pixels: the
+    margin is 0.4% of the longer side (11 px for a 2764 px wide view). ``sides=False`` looks at the
+    top and bottom edges only.
+    """
+    if not box:
+        return False
+    x, y, w, h = rect
+    m = max(2, round(max(w, h) * 0.004))
+    if box[1] <= y + m or box[3] >= y + h - m:
+        return True
+    return sides and (box[0] <= x + m or box[2] >= x + w - m)
+
+
 def crop_vehicle(frame, box, context: float = 4.0):
     """A copy of the region around the plate (camera buffers get reused), or None."""
     if frame is None or not hasattr(frame, "shape"):

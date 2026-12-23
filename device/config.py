@@ -66,8 +66,13 @@ class Config:
     camera_rotation: int = 180
     # Region of interest as fractions of the upright frame [x, y, w, h]. Plates are detected only here, at full
     # sensor resolution, so a distant plate keeps its pixels instead of being shrunk with the whole frame.
-    # Default: the lower-middle band where the car ahead, the next lanes and parked cars appear.
-    roi: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
+    # Default: the camera's whole width, and all but the top and bottom tenth. It is read in parts, one per
+    # frame (see ``views`` in device/optics.py), so a wide area doesn't make distant plates too small to find.
+    roi: list[float] = field(default_factory=lambda: [0.0, 0.1, 1.0, 0.8])
+    center_width: float = 0.6           # width of the middle view as a fraction of the roi, before zoom
+    side_views: bool = True             # every other frame, read the left or the right part of the roi instead
+    # Where brightness is measured [x, y, w, h], as fractions of the upright frame: the road, not the sky.
+    meter_area: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
     shutter_us: int = 1000              # fixed 1/1000 s: sharp plates on parked cars at ~30 mph
     max_gain: float = 16.0              # gain rises (up to this) instead of the shutter slowing down
     target_luma: float = 110.0          # mean brightness the gain loop aims for (0-255)
@@ -78,8 +83,8 @@ class Config:
     focus_lookahead_s: float = 1.0      # moving: aim at the point the car reaches in this many seconds (30 mph -> 13 m)
     focus_near_m: float = 4.0           # closest aim distance (and zoom 1x)
     focus_far_m: float = 15.0           # furthest aim distance (and max_zoom). The stock camera's pixels run out past ~15 m
-    max_zoom: float = 1.5               # software zoom inside the ROI at focus_far_m; 1.0 = never zoom
-    zoom_anchor: list[float] = field(default_factory=lambda: [0.5, 0.4])  # zoom centre within the ROI [x, y]: the road ahead
+    max_zoom: float = 1.5               # software zoom of the middle view at focus_far_m; 1.0 = never zoom
+    zoom_anchor: list[float] = field(default_factory=lambda: [0.5, 0.5])  # centre of the middle view within the ROI [x, y]: the road ahead
     stopped_speed_mps: float = 1.0      # slower than this (about 2 mph) counts as stopped: sweep
     sweep_distances_m: list[float] = field(default_factory=lambda: [4.0, 8.0, 15.0])  # stopped: rotate through these
     sweep_dwell_s: float = 1.5          # time at each sweep step; enough frames for multi-frame consensus
@@ -89,6 +94,7 @@ class Config:
     photo_max_width: int = 640          # px; the crop is shrunk to this, never enlarged
     photo_jpeg_quality: int = 70        # 15-40 KB per photo at 640 px
     photo_context: float = 4.0          # crop width as a multiple of the plate's width (about a car's rear)
+    photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
     # --- GPS ---

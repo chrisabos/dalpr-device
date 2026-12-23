@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from device.config import Config
-from device.optics import FocusPlanner, zoom_crop
+from device.optics import FocusPlanner, views
 
 
 def planner(**kw):
@@ -69,10 +69,30 @@ def test_fixed_focus_lens_zooms_but_never_drives_lens():
     assert o.lens_position is None and o.zoom > 1.0
 
 
-def test_zoom_crop_native_pixels_and_anchor():
-    f = np.arange(100 * 200, dtype=np.uint32).reshape(100, 200)
-    assert zoom_crop(f, 1.0, [0.5, 0.4]) is f
-    c = zoom_crop(f, 2.0, [0.5, 0.4])
-    assert c.shape == (50, 100) and c[0, 0] == f[15, 50]       # centred at x=100, y=40
-    edge = zoom_crop(f, 2.0, [1.0, 0.0])                        # clamped inside the frame
-    assert edge.shape == (50, 100) and edge[0, 0] == f[0, 100]
+LOOK = (0, 259, 4608, 2073)   # the default ROI at full resolution, below the photo headroom
+
+
+def test_views_take_turns_and_cover_the_whole_width_at_any_zoom():
+    for zoom in (1.0, 1.5):
+        parts = views(Config(), LOOK, zoom)
+        assert [n for n, _ in parts] == ["center", "left", "center", "right"]
+        rects = dict(parts)
+        for x, y, w, h in rects.values():                 # inside the ROI
+            assert x >= 0 and y >= 259 and x + w <= 4608 and y + h <= 259 + 2073
+        lx, _, lw, lh = rects["left"]
+        rx, _, rw, rh = rects["right"]
+        assert lx == 0 and rx + rw == 4608 and lx + lw > rx + 400   # overlap: wider than a near plate
+        assert lh == rh == 2073
+
+
+def test_zoom_narrows_the_middle_view_but_it_stays_tall():
+    (_, a), (_, b) = views(Config(), LOOK, 1.0)[0], views(Config(), LOOK, 1.5)[0]
+    assert a[2] == 2764 and a[3] == 2073 and b[2] == b[3] == 1843
+    top = b[1] - 259 + 0.1 * 2592
+    assert top / 2592 < 0.15                              # used to be 0.33 at speed
+
+
+def test_one_view_without_side_views():
+    cfg = Config(side_views=False)
+    assert views(cfg, LOOK, 1.0) == [("center", LOOK)]
+    assert views(cfg, (0, 30, 200, 100), 2.0) == [("center", (50, 30, 100, 100))]

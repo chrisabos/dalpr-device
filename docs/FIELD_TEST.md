@@ -16,7 +16,8 @@ and what's limiting it (range, blur, light or CPU). Takes about 30 minutes.
    ```
    After about 30 seconds stop it (Ctrl-C) and run `python -m device fieldreport /tmp/aim.csv`. You
    want `frames_with_plate_pct` near 100 and `confirmed_plates` ≥ 1. If not, the plate is
-   probably outside the ROI: aim the camera a little lower, or widen `roi` in `config.json`.
+   probably outside the search area (the camera's whole width, minus the top and bottom tenth):
+   re-aim the camera so plates sit near the middle of the photos.
 3. Pick a route **outside ME, NH and AR** (the device won't run there) with lots of
    parked cars: a residential street, a parking lot aisle, a downtown block.
 
@@ -79,9 +80,9 @@ whether the same car was confirmed twice without the log turning into a plate li
 | Symptom | Likely cause | Try |
 |---|---|---|
 | Plates detected, few valid reads, worse at speed | motion blur | `"shutter_us": 500` (gain will rise) |
-| Few detections beyond the car ahead, or in the next lane | plates too small for the detector, or outside the `roi` | [Wide view, bigger detector](#wide-view-bigger-detector); then lens upgrade A or B in HARDWARE.md |
-| Parked cars on the right missed | ROI too narrow or too high | widen `roi`, e.g. `[0.1, 0.3, 0.9, 0.45]` |
-| Parked cars on the right missed only at speed | speed zoom crops them out | `"max_zoom": 1.2`, or move `zoom_anchor` right, e.g. `[0.6, 0.4]` |
+| Few detections beyond the car ahead, or in the next lane | plates too small for the detector, or outside the `roi` | [Bigger detector](#bigger-detector); then lens upgrade A or B in HARDWARE.md |
+| Many `reads_cut_off` in the drive log | plates sit at the edge of the `roi`: camera aimed too low or too high | re-aim so plates sit near the middle of the photos |
+| Parked cars or the next lane missed only at speed | each side is read only every fourth frame | raise `fps` (next row); compare the `view` column in the field log |
 | `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
 | `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
 | Many valid reads, few confirmed | reads below `min_confidence` | lower `min_confidence` a little (more OCR errors get through) |
@@ -90,27 +91,26 @@ whether the same car was confirmed twice without the log turning into a plate li
 
 Change one thing per drive, so you know what helped.
 
-### Wide view, bigger detector
+### Bigger detector
 
-The default `roi` only shows a car in the next lane once its plate is about 9 m ahead, and the
-detector shrinks each frame to 384 px, where a plate needs to be about 14 px wide to be found
-reliably. This drop-in looks across the camera's full width, zooms in more as you speed up, and
-uses the 640 px detector. Not yet road tested. The detector takes roughly 2.4 times as long per
-frame (measured on a PC), so check `frames/s processed` in the journal. Install it while online: the
-new model downloads at the first start.
+The software looks for plates across the camera's full width, one part per frame: the road ahead,
+the left, the road ahead, the right. The detector shrinks each part to 384 px, where a plate needs
+to be about 14 px wide to be found reliably. This drop-in uses the 640 px detector instead, to find
+plates further away. Not yet road tested. It takes roughly 2.4 times as long per frame (measured on
+a PC), so check `frames/s processed` in the journal. Install it while online: the new model
+downloads at the first start.
 
 ```bash
 sudo mkdir -p /etc/systemd/system/alpr-device.service.d
-sudo tee /etc/systemd/system/alpr-device.service.d/wide.conf << 'EOF'
+sudo tee /etc/systemd/system/alpr-device.service.d/detector.conf << 'EOF'
 [Service]
-Environment=ALPR_ROI=0,0.2,1,0.65
-Environment=ALPR_MAX_ZOOM=2.5
 Environment=ALPR_DETECTOR_MODEL=yolo-v9-t-640-license-plate-end2end
 EOF
 sudo systemctl daemon-reload && sudo systemctl restart alpr-device
 ```
 
-To undo it, delete `wide.conf` and run the last line again.
+To undo it, delete `detector.conf` and run the last line again. If you installed the older
+`wide.conf` trial, delete it first: from 0.13.0 on, its settings replace the wider search area.
 
 ## Afterwards
 
