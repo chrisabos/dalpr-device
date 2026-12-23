@@ -112,6 +112,21 @@ sudo systemctl daemon-reload && sudo systemctl restart alpr-device
 To undo it, delete `detector.conf` and run the last line again. If you installed the older
 `wide.conf` trial, delete it first: from 0.13.0 on, its settings replace the wider search area.
 
+## Training photos
+
+To help train our own plate finder and reader, the camera can keep one whole picture about once a
+minute while you drive:
+
+```bash
+dalpr training-photos on      # or: on --every 120, off, or nothing to see the setting
+sudo systemctl restart alpr-device
+```
+
+They upload after the plates, over WiFi or a hotspot, at roughly 0.5 to 1 MB each (up to about
+60 MB per hour of driving). Up to 300 wait on the camera; after that the oldest is dropped. A photo
+is taken only with a GPS lock and only if the car has moved since the last one. `dalpr status` shows
+how many are waiting (`training_photos_waiting`), and `dalpr drives --json` how many were uploaded.
+
 ## Afterwards
 
 The queue uploads as usual when you're back on WiFi. The field log stays on the device; delete
