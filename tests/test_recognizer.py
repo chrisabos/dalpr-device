@@ -2,10 +2,11 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from device.recognizer import ColorAndRedOcr
+from device.recognizer import ColorAndRedOcr, muted_red
 
 CROP = np.zeros((20, 40, 3), np.uint8)
-CROP[:] = (10, 20, 200)  # BGR
+CROP[:] = (45, 105, 228)  # BGR: orange
+CROP[5:15, 10:20] = 30       # a dark character
 
 
 class FakeOcr:
@@ -14,7 +15,7 @@ class FakeOcr:
         self.color, self.red = color, red
 
     def predict(self, img):
-        is_red = (img == 200).all()
+        is_red = (img == muted_red(CROP)).all()
         assert is_red or (img == CROP).all()
         r = self.red if is_red else self.color
         return None if r is None else SimpleNamespace(text=r[0], confidence=r[1])
@@ -35,3 +36,16 @@ def test_blank_read_never_beats_a_plate():
     assert read(("", 1.0), ("ABC3123", 0.7)) == "ABC3123"
     assert read(("ABC8123", 0.7), ("", 1.0)) == "ABC8123"
     assert read(None, None) is None
+
+
+def test_muted_red_clears_orange_and_keeps_dark_characters():
+    crop = np.full((20, 60, 3), 230, np.uint8)
+    crop[:, 20:40] = (70, 130, 190)  # BGR: a dim peach
+    crop[5:15, 25:30] = 30           # a character over it
+    out = muted_red(crop)
+    assert out.shape == crop.shape and out.dtype == np.uint8
+    assert (out[0] == 255).all() and (out[5:15, 25:30] == 0).all()
+
+
+def test_muted_red_handles_a_flat_crop():
+    assert muted_red(np.full((4, 4, 3), 90, np.uint8)).shape == (4, 4, 3)
