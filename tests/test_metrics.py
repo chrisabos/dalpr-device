@@ -150,3 +150,84 @@ def test_old_server_refusal_pauses_metrics_without_an_error(tmp_path):
 def test_haversine():
     assert abs(haversine_m(0, 0, 0, 1) - 111195) < 10
     assert MIN_STEP_M > 0
+
+
+# ---------------------------------------------------------------- red lights and local days
+
+def leg(m, mono, start, steps=10):
+    """Drive north ``steps`` seconds at ~22 m/s from latitude ``start``; returns where the car ended."""
+    points = [(start + (i + 1) * 0.0002, -81.0) for i in range(steps)]
+    drive(m, mono, points, speed=22.0)
+    return points[-1][0]
+
+
+def day_of(m):
+    return next(iter(m.days.values()))
+
+
+def test_red_light_counts_as_driving_once_the_car_moves_on(tmp_path):
+    mono = Clock()
+    m = make(tmp_path, mono)
+    at = leg(m, mono, 33.0, 11)
+    drive(m, mono, [(at, -81.0)] * 90, speed=0.0)
+    assert day_of(m)["moving_s"] == 10  # still stopped: could be parking
+    leg(m, mono, at)
+    assert day_of(m)["moving_s"] == 10 + 90 + 10 == day_of(m)["online_s"]
+
+
+def test_long_stop_does_not_count_at_all(tmp_path):
+    mono = Clock()
+    m = make(tmp_path, mono)
+    at = leg(m, mono, 33.0, 11)
+    drive(m, mono, [(at, -81.0)] * 301, speed=0.0)
+    leg(m, mono, at)
+    assert day_of(m)["moving_s"] == 20
+
+
+def test_speed_blips_while_parked_do_not_turn_parking_into_red_lights(tmp_path):
+    mono = Clock()
+    m = make(tmp_path, mono)
+    at = leg(m, mono, 33.0, 11)
+    for _ in range(10):  # the receiver reports a second of speed every 4 minutes, but the car stays put
+        drive(m, mono, [(at, -81.0)] * 240, speed=0.0)
+        drive(m, mono, [(at + 0.0001, -81.0)], speed=3.0)
+    leg(m, mono, at)
+    assert day_of(m)["moving_s"] == 10 + 10 + 10
+
+
+def test_time_before_the_first_drive_is_not_a_stop(tmp_path):
+    mono = Clock()
+    m = make(tmp_path, mono)
+    drive(m, mono, [(33.0, -81.0)] * 61, speed=0.0)
+    leg(m, mono, 33.0)
+    assert day_of(m)["moving_s"] == 10
+
+
+def test_server_sets_time_zone_and_longest_stop_and_they_survive_a_restart(tmp_path):
+    mono = Clock()
+    late = datetime(2026, 12, 20, 2, tzinfo=timezone.utc).timestamp()  # 9 PM on the 19th in Georgia
+    m = Metrics(tmp_path / "metrics.json", clock=lambda: late, mono=mono)
+    m.tick(None)
+    assert list(m.days) == ["2026-12-20"]  # UTC until the server says otherwise
+
+    class Local(MetricsTransport):
+        def send_metrics(self, days):
+            super().send_metrics(days)
+            return {"ok": True, "timezone": "America/New_York", "max_stop_s": 120}
+    mono.t += 60
+    m.tick(None)
+    Syncer(Store(":memory:"), [Local()], metrics=m).sync_once()
+    again = Metrics(tmp_path / "metrics.json", clock=lambda: late, mono=mono)
+    again.tick(None)
+    mono.t += 5
+    again.tick(None)
+    assert again.max_stop_s == 120
+    assert again.days["2026-12-20"]["online_s"] == 60 and again.days["2026-12-19"]["online_s"] == 5  # nothing lost
+
+
+def test_unusable_server_settings_are_ignored(tmp_path):
+    m = make(tmp_path, Clock())
+    for answer in (None, [], {"timezone": "Not/AZone", "max_stop_s": -1}, {"timezone": 5, "max_stop_s": "x"},
+                   {"timezone": "../etc", "max_stop_s": True}):
+        m.configure(answer)
+    assert m.timezone is None and m.max_stop_s == 300

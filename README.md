@@ -221,7 +221,8 @@ uploads when you get home.
 
 The camera also keeps a daily tally of **miles driven, hours on, hours moving, hours reading plates and
 plates read**, and sends it with the uploads; the driver portal shows it next to the camera. It is
-totals only: no positions or routes (`device/metrics.py`).
+totals only: no positions or routes (`device/metrics.py`). Hours moving include short stops such as red
+lights: a stop of up to 5 minutes counts once the car drives on, and a longer one counts as parked.
 
 **The server tunes the camera.** When the camera starts with internet, it fetches a few bundles of settings (shutter,
 brightness, focus, how plates are read) and switches between them every 3 minutes. It reports how many plates each
