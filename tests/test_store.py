@@ -156,8 +156,17 @@ def test_old_queue_gets_the_gps_lock_columns(tmp_path):
 def test_queue_from_before_plate_boxes_still_works(tmp_path):
     path = tmp_path / "q.db"
     s = Store(path)
-    _, sid = add(s, photo=b"old")
-    s.db.execute("ALTER TABLE photos DROP COLUMN plate_box")
+    add(s, photo=b"old")
+    [(photo_id, plate, jpeg, ts)] = [tuple(r) for r in s.db.execute("SELECT id, plate, jpeg, created_ts FROM photos")]
+    s.db.executescript("""DROP TABLE photos;
+CREATE TABLE photos (
+    id          TEXT PRIMARY KEY,            -- = sightings.id (client_report_id)
+    plate       TEXT NOT NULL,
+    jpeg        BLOB NOT NULL,
+    created_ts  REAL NOT NULL,               -- = observed_ts of the sighting
+    server_id   TEXT                         -- backend sighting id, once the sighting was accepted
+);""")
+    s.db.execute("INSERT INTO photos(id, plate, jpeg, created_ts) VALUES (?,?,?,?)", (photo_id, plate, jpeg, ts))
     s.db.close()
     s = Store(path)
     add(s, plate="NEW1", photo=b"new")
