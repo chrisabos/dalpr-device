@@ -205,7 +205,7 @@ class Config:
         return p
 
     def set_saved(self, **values) -> Path:
-        """Change only these settings in config.json (``save`` writes all of them)."""
+        """Change only these settings in config.json and leave the rest of the file as it is."""
         p = Path(self.home) / "config.json"
         data = json.loads(p.read_text()) if p.exists() else {}
         data.update(values)
