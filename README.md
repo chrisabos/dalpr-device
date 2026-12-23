@@ -5,7 +5,11 @@ $200 of off-the-shelf parts and a 3D-printed case. It rides on your windshield, 
 cars you pass while you drive, tags each one with GPS time and position, and uploads them to the
 dalpr network. When a verified buyer (a repo agent, an insurer's investigator, a police
 department looking for a stolen car) pays to find out where a plate was last seen, **the driver
-whose device saw it gets paid**.
+whose device saw it gets paid**. That is the plan; it isn't switched on yet:
+
+> **Driver pay isn't open yet: signing up and running a camera is unpaid for now.** We're testing on the
+> road and still building the payment system. We'll say so here when driver pay opens. The only drivers
+> being paid today are a few we've invited to our pilot, under their own agreement with us.
 
 Plate readers today are owned by a few companies and agencies, which sell or share what their
 cameras collect. dalpr spreads the cameras out to ordinary drivers, pays them for what they
@@ -221,7 +225,11 @@ totals only: no positions or routes (`device/metrics.py`).
 
 ## How you get paid
 
-You pair the camera with your **driver account** in the driver portal. Each sighting it uploads is
+> **Driver pay isn't open yet: signing up and running a camera is unpaid for now.** We're testing on the
+> road and still building the payment system. We'll say so here when driver pay opens. The only drivers
+> being paid today are a few we've invited to our pilot, under their own agreement with us.
+
+This is how it will work once driver pay opens. You pair the camera with your **driver account** in the driver portal. Each sighting it uploads is
 stored under that account. When a verified buyer pays to look up a plate and your sighting is the
 one delivered, the sale price, minus the platform's fee, is credited to you. Earnings are held for a
 short fraud and chargeback window, then you can cash out once you pass the minimum payout. Prices,
@@ -229,7 +237,7 @@ fees and payout thresholds are set by the network operator and shown in your acc
 [backend README](https://github.com/chrisabos/dalpr-backend#how-money-flows) explains the
 mechanics.
 
-What earns: plates that someone later wants to find. Busy streets, parking lots and apartment
+What will earn: plates that someone later wants to find. Busy streets, parking lots and apartment
 complexes see the most plates; the same car seen again by you within 10 minutes and 200 m doesn't
 count twice. Uploads with impossible jumps in position are held for review, so spoofing doesn't pay.
 
