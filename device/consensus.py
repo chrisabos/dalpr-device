@@ -91,6 +91,10 @@ class Consensus:
         self.vote_frames, self.vote_wait = vote_frames, vote_wait_s
         self.tracks: list[_Track] = []
 
+    def tune(self, cfg) -> None:
+        """Take up changed voting settings (device/tuning.py)."""
+        self.min_conf, self.vote_frames, self.vote_wait = cfg.min_confidence, cfg.vote_frames, cfg.vote_wait_s
+
     def update(self, reads: list[PlateRead], now: float, frame=None, context=None) -> list[Confirmed]:
         out: list[Confirmed] = []
         live = []

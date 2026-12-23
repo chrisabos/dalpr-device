@@ -13,6 +13,7 @@ from pathlib import Path
 from .capture import cut
 from .config import Config
 from .consensus import Consensus
+from .finds import Finds
 from .geofence import Geofence
 from .gps import GpsSource
 from .photo import cut_off
@@ -49,6 +50,7 @@ class Where:
     pos: Position | None = None
     state: str | None = None
     when: datetime | None = None
+    bundle: str | None = None    # settings the frame was read with (device/tuning.py)
 
 
 @dataclass
@@ -86,6 +88,8 @@ class Agent:
         self.consensus = Consensus(cfg.min_frames, cfg.min_confidence, cfg.track_timeout_s,
                                    photos=cfg.save_photos, photo_context=cfg.photo_context,
                                    vote_frames=cfg.vote_frames, vote_wait_s=cfg.vote_wait_s)
+        self.finds = Finds(cfg.track_timeout_s)
+        self.bundle: str | None = None  # id of the settings bundle in use, when it should get the credit
         self.wall_clock = wall_clock
         self.counters = Counters()
         self._fence_cache: tuple[float, float, object] | None = None
@@ -227,7 +231,7 @@ class Agent:
                     when = pos.utc_now or self.utc_clock()
         gps_state = None if why is None or fix is None else {
             "fix_age_s": round(fix.age(), 1), "hdop": fix.hdop, "has_utc": fix.utc is not None}
-        return Where(why, gps_state, pos, state, when)
+        return Where(why, gps_state, pos, state, when, self.bundle)
 
     def process(self, frame, t: float, utc_override: datetime | None = None, view=None,
                 area=None) -> list[tuple[str, str]]:
@@ -245,8 +249,11 @@ class Agent:
         t0 = time.perf_counter()
         reads = self.rec.read(frame if frame is None else cut(frame, view))
         infer_ms = (time.perf_counter() - t0) * 1000
+        boxes = list(self.rec.last_boxes)
         if frame is not None:
             x, y = view[:2]
+            boxes = [(b[0] + x, b[1] + y, b[2] + x, b[3] + y) for b in boxes]
+            boxes = [b for b in boxes if not cut_off(b, view)]
             reads = [r if r.box is None else replace(r, box=(r.box[0] + x, r.box[1] + y, r.box[2] + x, r.box[3] + y))
                      for r in reads]
             cut_reads = [r for r in reads if cut_off(r.box, view)]
@@ -254,6 +261,8 @@ class Agent:
             reads = [r for r in reads if r not in cut_reads]
         # Voting can save a plate a moment after it was read, so the place and time are taken now.
         where = self._where(utc_override) if reads else None
+        texts = {r.box: r.text for r in reads}
+        self.finds.update([(b, texts.get(b)) for b in boxes], t)
         confirmed = self.consensus.update(reads, t, frame, context=where)
         self.last_frame = {"infer_ms": infer_ms, "detections": self.rec.last_detections, "reads": len(reads),
                            "confirmed": [c.plate for c in confirmed]}
@@ -263,11 +272,25 @@ class Agent:
         """Save plates still waiting for more frames. Call when reading pauses or stops."""
         return self._save(self.consensus.flush())
 
+    def tune(self) -> None:
+        """The settings in ``cfg`` changed (device/tuning.py). Call ``flush`` first."""
+        self.rec.tune(self.cfg)
+        self.consensus.tune(self.cfg)
+
+    def start_over(self) -> list[tuple[str, str]]:
+        """Save what can be saved, then treat every car still in view as new, so that each car counts
+        for one settings bundle only."""
+        out = self.flush()
+        self.consensus.tracks = []
+        self.finds.reset()
+        return out
+
     def _save(self, confirmed) -> list[tuple[str, str]]:
         out = []
         dropped = 0
         for c in confirmed:
             self.counters.confirmed += 1
+            self.finds.saved(c.plate)
             where, pos = c.context, c.context.pos
             if where.why:
                 dropped += 1
@@ -290,7 +313,7 @@ class Agent:
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
             result, _ = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
-                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s)
+                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s, bundle=where.bundle)
             if result == "duplicate":
                 self.counters.duplicate += 1
             else:

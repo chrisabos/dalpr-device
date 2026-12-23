@@ -156,6 +156,9 @@ class OpenCvSource:
     def set_lens(self, dioptres: float) -> None:  # webcams/files: no lens to drive
         pass
 
+    def tune(self, cfg) -> None:  # nor a shutter
+        pass
+
     def close(self):
         self.cap.release()
 
@@ -208,6 +211,11 @@ class PiCameraSource:
         """Move the focus lens (dioptres = 1 / metres). Takes effect within a frame or two."""
         if self.has_focus:
             self.cam.set_controls({"LensPosition": float(dioptres)})
+
+    def tune(self, cfg) -> None:
+        """Take up a changed shutter and brightness (device/tuning.py). Focus goes through ``set_lens``."""
+        self.gain.target = cfg.target_luma
+        self.cam.set_controls({"ExposureTime": int(cfg.shutter_us)})
 
     def frames(self) -> Iterator[tuple[float, object, tuple[int, int, int, int]]]:
         import cv2

@@ -49,3 +49,10 @@ def test_muted_red_clears_orange_and_keeps_dark_characters():
 
 def test_muted_red_handles_a_flat_crop():
     assert muted_red(np.full((4, 4, 3), 90, np.uint8)).shape == (4, 4, 3)
+
+
+def test_padding_grows_the_box_but_stays_in_the_picture():
+    from device.recognizer import padded
+    assert padded((100, 50, 200, 100), 0.1, 1000, 1000) == (90, 45, 210, 105)
+    assert padded((2, 1, 102, 51), 0.1, 105, 52) == (0, 0, 105, 52)
+    assert padded((2, 1, 102, 51), 0.0, 105, 52) == (2, 1, 102, 51)

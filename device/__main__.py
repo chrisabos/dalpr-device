@@ -22,6 +22,7 @@ import json
 import logging
 import signal
 import sys
+import threading
 import time
 import urllib.request
 import uuid
@@ -287,6 +288,13 @@ def cmd_power_check(cfg, a):
     return 0
 
 
+def _count_finds(tuner, agent, counted: tuple[int, int], bundle: str | None) -> tuple[int, int]:
+    """Give ``bundle`` the plates found and read since ``counted``. Returns the new ``counted``."""
+    f = agent.finds
+    tuner.add(bundle, f.found - counted[0], f.read - counted[1])
+    return f.found, f.read
+
+
 def cmd_run(cfg, a):
     from .agent import Agent, Background
     from .capture import open_source
@@ -328,14 +336,22 @@ def cmd_run(cfg, a):
     # Miles driven and hours online, per day; sent to the server after the sightings.
     from .metrics import Metrics
     metrics = Metrics(Path(cfg.home) / "metrics.json", cfg.max_fix_age_s, cfg.max_hdop, clock=clock.now)
+    recognizer = FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf, cfg.ocr_red_channel,
+                                    cfg.ocr_large_model, cfg.ocr_pad)
+    # Settings bundles from the server, compared while driving. Not for video files or without uploads.
+    tuner = None
+    if cfg.server_tuning and not is_file and not a.no_sync:
+        from .tuning import Tuner
+        tuner = Tuner(cfg, Path(cfg.home) / "tuning.json",
+                      prepare=lambda s: not s.get("ocr_large_model") or recognizer.prepare_large())
+        threading.Thread(target=tuner.prepare, daemon=True).start()  # bundles kept from last time
     syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
-                                           led=led, metrics=metrics)
+                                           led=led, metrics=metrics, tuner=tuner)
     from .power import ParkWatch, open_sense
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
     parked = False
-    agent = Agent(cfg, FastAlprRecognizer(cfg.detector_model, cfg.ocr_model, cfg.detector_conf,
-                                          cfg.ocr_red_channel, cfg.ocr_large_model), gps, store, led=led,
+    agent = Agent(cfg, recognizer, gps, store, led=led,
                   last_fix_path=None if a.sim_gps else Path(cfg.home) / "last_fix.json",
                   utc_clock=lambda: datetime.fromtimestamp(clock.now(), timezone.utc))
     # Heartbeat for the updater: idle or not, and proof a new version came up. No plates, no position.
@@ -363,6 +379,8 @@ def cmd_run(cfg, a):
                  getattr(relay, "port", "ble" if a.ble else None))
     fps_t0 = time.monotonic()
     gps_warned = 0.0
+    read_at = None              # when the last frame was read, for time per settings bundle
+    counted = (0, 0)            # plates found and read, as last given to the tuner
     try:
         for t, picture, look in source.frames():
             if stop["flag"]:
@@ -379,6 +397,18 @@ def cmd_run(cfg, a):
                     logging.info("paired; uploads start with the next sync")
                     led.paired()
             fix = gps.latest()
+            if tuner:
+                now = time.monotonic()
+                was = tuner.current
+                if tuner.tick(min(now - read_at, 5.0) if read_at else 0.0):
+                    agent.start_over()          # still credited to the bundle it was read with
+                    counted = _count_finds(tuner, agent, counted, was)
+                    agent.tune()
+                    source.tune(cfg)
+                elif tuner.current != was:      # settled: cars in view count from here
+                    agent.start_over()
+                    counted = (agent.finds.found, agent.finds.read)
+                read_at, agent.bundle = now, tuner.current
             # Focus and zoom follow speed; sweep near/mid/far while stopped (device/optics.py).
             optics = planner.update(fix.speed_mps if fix else None, t)
             if optics is not applied["o"]:
@@ -395,6 +425,7 @@ def cmd_run(cfg, a):
             metrics.tick(fix, reading=not why, confirmed=agent.counters.confirmed, saved=agent.counters.queued)
             metrics.write()
             if why:
+                read_at = None
                 # No usable GPS fix, or inside (or near) a blocked state: don't run recognition at all.
                 agent.counters.skip(why)
                 led.unhealthy()  # no heartbeat while plates aren't being read (blocked state stays dark)
@@ -424,6 +455,9 @@ def cmd_run(cfg, a):
             parts = views(cfg, look, optics.zoom)
             view_name, view = parts[agent.counters.frames % len(parts)]
             agent.process(picture, t, utc, view=view, area=look)
+            if tuner:
+                counted = _count_finds(tuner, agent, counted, tuner.current)
+                tuner.write(time.monotonic())
             if agent.counters.confirmed > confirmed_before:
                 beat.plate()
                 drive.write(force=True)
@@ -446,6 +480,9 @@ def cmd_run(cfg, a):
         if flog:
             flog.close()
         bg.stop()
+        if tuner:
+            _count_finds(tuner, agent, counted, tuner.current)
+            tuner.write(force=True)
         metrics.tick(None, confirmed=agent.counters.confirmed, saved=agent.counters.queued)  # the last frame's plates
         metrics.write(force=True)
         park_result = None

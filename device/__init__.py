@@ -1,2 +1,2 @@
 """On-device ALPR: capture -> recognise -> GPS tag -> geofence -> local queue -> sync."""
-__version__ = "0.13.0"
+__version__ = "0.15.0"

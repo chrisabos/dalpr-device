@@ -68,7 +68,7 @@ If it says plates were dropped for `no_gps_fix` or that GPS never had a usable f
 | `confirmed_plates` | reads that passed the 3-frame check and were queued | compare with your count |
 | `confirmed_per_km` | throughput | |
 | `by_speed` | detections and confirmed reads per speed band | |
-| `by_focus` | frames, detections and confirmed reads per focus distance (speed-based focus) | |
+| `by_focus` | frames, detections and confirmed reads per focus distance (one row, 9 m, unless `focus_mode` is `"speed"`) | |
 | `gain_p50`, `gain_max` | camera gain; if `gain_max` hit `max_gain` (16), it got too dark | |
 
 **Read rate** for the counted pass = `confirmed_plates` in that pass ÷ cars counted. The log has
@@ -83,13 +83,15 @@ whether the same car was confirmed twice without the log turning into a plate li
 | Few detections beyond the car ahead, or in the next lane | plates too small for the detector, or outside the `roi` | [Bigger detector](#bigger-detector); then lens upgrade A or B in HARDWARE.md |
 | Many `reads_cut_off` in the drive log | plates sit at the edge of the `roi`: camera aimed too low or too high | re-aim so plates sit near the middle of the photos |
 | Parked cars or the next lane missed only at speed | each side is read only every fourth frame | raise `fps` (next row); compare the `view` column in the field log |
-| `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
+| With `"focus_mode": "speed"`: `by_focus` shows one distance confirming almost nothing | focus aimed past what the camera resolves | lower `focus_far_m`, or change `sweep_distances_m` |
 | `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
 | Many valid reads, few confirmed | reads below `min_confidence` | lower `min_confidence` a little (more OCR errors get through) |
 | Wrong plates confirmed (one character off) | OCR slips, mostly on cars read in only one frame | `"ocr_large_model": true` (needs internet once to download; watch `fps`), or `"min_frames": 2` or `3` (plates seen only briefly are missed) |
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
 
-Change one thing per drive, so you know what helped.
+Change one thing per drive, so you know what helped. While the server tunes the camera (`device/tuning.py`), it
+changes `shutter_us`, `target_luma`, `lens_position`, `min_confidence`, `vote_frames` and the OCR settings itself, so set
+`"server_tuning": false` before testing those by hand.
 
 ### Bigger detector
 

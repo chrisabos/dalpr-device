@@ -1,4 +1,7 @@
-"""Speed-dependent focus and zoom.
+"""Focus, zoom, and which part of the picture to read.
+
+By default (``focus_mode: fixed``) the lens stays at ``lens_position``, which keeps 5 to 50 m sharp, and nothing
+zooms, so every frame is searched the same way. The rest of this describes ``focus_mode: speed``.
 
 The faster the car, the further ahead the plates that matter are: at 30 mph the car you will
 pass in a second is about 13 m away; when parked, a plate could be anywhere from the bumper in

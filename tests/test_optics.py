@@ -6,7 +6,7 @@ from device.optics import FocusPlanner, views
 
 
 def planner(**kw):
-    return FocusPlanner(Config(**kw))
+    return FocusPlanner(Config(**{"focus_mode": "speed", "lens_position": 0.15, **kw}))
 
 
 def drive(p, speeds, dt=0.3, t0=0.0):
@@ -64,6 +64,15 @@ def test_fixed_mode_uses_lens_position_without_zoom():
     assert o.mode == "fixed" and o.lens_position == 0.15 and o.zoom == 1.0
 
 
+def test_default_focus_is_sharp_from_5_to_50_m_at_any_speed():
+    cfg = Config()
+    p = FocusPlanner(cfg)
+    assert {(o.lens_position, o.zoom) for o in drive(p, [None, 0.0, 5.0, 30.0])} == {(cfg.lens_position, 1.0)}
+    # Camera Module 3: 4.74 mm f/1.8, 1.4 um pixels. Blur in pixels = f^2 / N * defocus / pixel size.
+    blur = [0.00474 ** 2 / 1.8 * abs(1 / d - cfg.lens_position) / 1.4e-6 for d in (5, 9, 20, 50)]
+    assert max(blur) < 1.0
+
+
 def test_fixed_focus_lens_zooms_but_never_drives_lens():
     o = drive(planner(lens_position=None), [13.4] * 20)[-1]
     assert o.lens_position is None and o.zoom > 1.0
@@ -86,10 +95,15 @@ def test_views_take_turns_and_cover_the_whole_width_at_any_zoom():
 
 
 def test_zoom_narrows_the_middle_view_but_it_stays_tall():
-    (_, a), (_, b) = views(Config(), LOOK, 1.0)[0], views(Config(), LOOK, 1.5)[0]
+    cfg = Config(center_width=0.6)
+    (_, a), (_, b) = views(cfg, LOOK, 1.0)[0], views(cfg, LOOK, 1.5)[0]
     assert a[2] == 2764 and a[3] == 2073 and b[2] == b[3] == 1843
     top = b[1] - 259 + 0.1 * 2592
     assert top / 2592 < 0.15                              # used to be 0.33 at speed
+
+
+def test_default_middle_view_is_as_narrow_as_it_used_to_be_at_speed():
+    assert views(Config(), LOOK, 1.0)[0][1][2] == 1843
 
 
 def test_one_view_without_side_views():

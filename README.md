@@ -82,8 +82,7 @@ building one at home. The server it uploads to is
 **On the device.** The camera runs its full 12 MP sensor at a fast 1/1000 s shutter (so passing
 plates don't blur), crops to the band of the image where plates actually appear (the car ahead,
 the next lanes, parked cars), and hands that crop at full resolution to the plate detector. Focus
-follows your speed: at a stop it sweeps between 4, 8 and 15 m; on the move it aims about one
-second ahead. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
+is fixed so that everything from 5 to 50 m is sharp. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
 geofence, then written to the local queue with the satellites' UTC time. A Pi 4 manages about
 3-4 frames a second; a Pi 5 about 5.
 
@@ -222,6 +221,12 @@ uploads when you get home.
 The camera also keeps a daily tally of **miles driven, hours on, hours moving, hours reading plates and
 plates read**, and sends it with the uploads; the driver portal shows it next to the camera. It is
 totals only: no positions or routes (`device/metrics.py`).
+
+**The server tunes the camera.** When the camera starts with internet, it fetches a few bundles of settings (shutter,
+brightness, focus, how plates are read) and switches between them every 3 minutes. It reports how many plates each
+bundle found and read, and the server keeps what works best. Only the settings and limits listed in `device/tuning.py`
+can be changed this way: never where the camera may read, what is uploaded, or face blurring. To opt out,
+set `"server_tuning": false` in `config.json`.
 
 ## How you get paid
 
