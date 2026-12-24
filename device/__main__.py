@@ -371,7 +371,9 @@ def cmd_run(cfg, a):
         flog = FieldLog(a.field_log)
     from .capture import cut, mean_luma
     from .optics import FocusPlanner, views
+    from .sun import light
     planner, applied = FocusPlanner(cfg), {"o": None}
+    light_next = 0.0  # when to look again whether it is day or night
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
     start_utc = datetime.now(timezone.utc)
@@ -399,6 +401,9 @@ def cmd_run(cfg, a):
             fix = gps.latest()
             if tuner:
                 now = time.monotonic()
+                if now >= light_next:
+                    light_next, where = now + 30, agent.position()
+                    tuner.light = where and light(datetime.fromtimestamp(clock.now(), timezone.utc), where.lat, where.lon)
                 was = tuner.current
                 if tuner.tick(min(now - read_at, 5.0) if read_at else 0.0):
                     agent.start_over()          # still credited to the bundle it was read with

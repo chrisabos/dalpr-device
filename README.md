@@ -227,7 +227,7 @@ lights: a stop of up to 5 minutes counts once the car drives on, and a longer on
 
 **The server tunes the camera.** When the camera starts with internet, it fetches a few bundles of settings (shutter,
 brightness, focus, how plates are read) and switches between them every 3 minutes. It reports how many plates each
-bundle found and read, and the server keeps what works best. Only the settings and limits listed in `device/tuning.py`
+bundle found and read, and the server keeps what works best, by day and by night apart. Only the settings and limits listed in `device/tuning.py`
 can be changed this way: never where the camera may read, what is uploaded, or face blurring. To opt out,
 set `"server_tuning": false` in `config.json`.
 

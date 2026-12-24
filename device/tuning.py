@@ -7,6 +7,8 @@ correctly. The camera's part:
   ``$ALPR_HOME/tuning.json``, so a start without internet carries on with the last ones.
 * Switch to another bundle after every ``rotate_s`` of reading, in a new random order each time round, so
   every bundle gets its share of each road, speed and light.
+* Run each bundle only in its own light: the server tests day and night apart, and ``sun.py`` says which it is.
+  Around sunrise and sunset, or with no position, the camera runs its own settings and nothing is counted.
 * Count per bundle: plates the first scan found, how many of those were read, and time spent. Totals only.
   Each saved plate also carries its bundle's id, so staff reviews can be credited to it.
 
@@ -30,6 +32,7 @@ log = logging.getLogger("alpr.tuning")
 SETTLE_S = 3.0
 WRITE_EVERY_S = 10.0
 KEEP_COUNTS = 60          # bundles whose totals are kept and sent
+LIGHTS = ("day", "night")
 
 
 def _number(low: float, high: float):
@@ -47,6 +50,7 @@ def _switch(v) -> bool:
 # Setting -> is this value allowed? Must cover SPACE in dalpr-backend app/tuning.py.
 TUNABLE = {
     "shutter_us": _whole(100, 4000),
+    "night_shutter_us": _whole(100, 8000),
     "target_luma": _number(50, 200),
     "lens_position": _number(0.0, 0.3),
     "ocr_pad": _number(0.0, 0.3),
@@ -67,7 +71,7 @@ class Tuner:
         """``prepare(settings) -> bool`` gets the camera ready for a bundle (loads its models) and says whether
         it can run now. It may use the network, so it is only called off the camera loop."""
         self.cfg, self.path, self._prepare = cfg, Path(path), prepare
-        self._own = {k: getattr(cfg, k) for k in TUNABLE}  # what a bundle leaves out stays as configured
+        self._own = {k: getattr(cfg, k) for k in TUNABLE if hasattr(cfg, k)}  # what a bundle leaves out stays as configured
         self._rng = rng or random.Random()
         self._lock = threading.Lock()   # the sync thread sends and adopts while the camera loop counts
         self.run_id = uuid.uuid4().hex
@@ -77,6 +81,7 @@ class Tuner:
         self.unsupported: list[str] = []
         self._ready: set[str] = set()
         self._order: list[str] = []
+        self.light: str | None = None    # "day", "night" or None (neither); set by the run loop
         self.active: str | None = None   # the bundle whose settings are in use
         self._spent = 0.0                # reading time since the last switch
         self._last_write = 0.0
@@ -96,7 +101,7 @@ class Tuner:
             self._spent += dt
             if before:
                 self._count(before)["seconds"] += dt
-            running = {b["id"] for b in self.bundles if b["id"] in self._ready}
+            running = {b["id"] for b in self.bundles if b["id"] in self._ready and b["light"] == self.light}
             if self.active in running and (self._spent < self.rotate_s + SETTLE_S or len(running) == 1):
                 return False
             if not running:
@@ -131,16 +136,19 @@ class Tuner:
     # ---------------------------------------------------------------- sync thread
     def report(self) -> dict:
         with self._lock:
-            return {"run_id": self.run_id, "unsupported": list(self.unsupported),
+            return {"run_id": self.run_id, "by_light": True, "unsupported": list(self.unsupported),
                     "counts": [{"bundle": k, "found": c["found"], "read": min(c["read"], c["found"]),
                                 "seconds": int(c["seconds"])} for k, c in self.counts.items()]}
 
     def adopt(self, plan: dict) -> None:
-        """Take the server's bundles. Any with a setting or value this version doesn't allow is refused."""
+        """Take the server's bundles. Any with a setting or value this version doesn't allow is refused, and one
+        that doesn't say which light it is for (from an older server) is left alone."""
         bundles, unsupported = [], []
         for b in plan.get("bundles") or []:
+            if b.get("light") not in LIGHTS:
+                continue
             if allowed(b.get("settings")):
-                bundles.append({"id": str(b["id"]), "settings": b["settings"]})
+                bundles.append({"id": str(b["id"]), "light": b["light"], "settings": b["settings"]})
             else:
                 unsupported.append(str(b["id"]))
                 log.warning("can't run settings bundle %s: %s", b["id"], b.get("settings"))
@@ -154,9 +162,10 @@ class Tuner:
         self.write(force=True)
 
     def prepare(self) -> None:
-        """Get every bundle ready. One that can't run yet (its model isn't downloaded) sits out until it can."""
+        """Get every bundle ready. One that can't run (its model isn't downloaded
+        yet, or it needs a setting this version lacks) sits out until it can."""
         for b in self.bundles:
-            if b["id"] not in self._ready and (self._prepare is None or self._prepare(b["settings"])):
+            if set(b["settings"]) <= set(self._own) and b["id"] not in self._ready and (self._prepare is None or self._prepare(b["settings"])):
                 self._ready.add(b["id"])
 
     # ---------------------------------------------------------------- file
@@ -180,7 +189,7 @@ class Tuner:
             d = json.loads(self.path.read_text())
             counts = {str(k): {"found": int(c["found"]), "read": int(c["read"]), "seconds": float(c["seconds"])}
                       for k, c in d["counts"].items()}
-            bundles = [b for b in d["bundles"] if allowed(b["settings"])]
+            bundles = [b for b in d["bundles"] if b.get("light") in LIGHTS and allowed(b["settings"])]
             run_id, rotate_s = str(d["run_id"]), float(d["rotate_s"])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return
