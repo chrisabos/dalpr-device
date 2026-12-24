@@ -54,6 +54,8 @@ building one at home. The server it uploads to is
   device for more than 21 days, uploaded or not.
 - **Optionally sends one small photo per plate**, with every face blurred on the device before the
   photo even exists, so the agency can check the read was right.
+- **Can help train the plate reader, if you turn it on.** `dalpr training-photos on` sends one whole
+  picture about once a minute while driving, faces blurred, with no time or position. Off by default.
 - **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
   with automatic rollback.
 - **Shows you what it's doing** with one colour LED in the back of the box: a short green blink
@@ -109,7 +111,8 @@ for them.
 
 | Rule | Where |
 |---|---|
-| No video and no full frames ever leave the device or touch the SD card | Frames stay in memory (`capture.py`, `agent.py`). The only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
+| No video, and no full frames unless you turn on training photos | Frames stay in memory (`capture.py`, `agent.py`). By default the only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
+| Training photos are off until you turn them on | With `dalpr training-photos on`, one whole picture about once a minute at full size is face-blurred and queued, then deleted here once uploaded (`training.py`). Only while the car is driving with a GPS lock, never in or near a blocked state. The upload names the state, so its rules can be applied, and says whether it was day or night, the picture's settings, where the plate finder saw plates, and a random number shared by the photos of one drive. It carries no plate text, time or position; the server doesn't store the state or whose camera it was. Other cars' plates stay readable in the picture. `dalpr training-photos off` stops it. |
 | Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo, and is told where the plate is so it keeps that sharp too. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
 | No collection in ME, NH, AR | `geofence.py`: offline state lookup from bundled Census outlines. Recognition doesn't even run inside those states, any read within 2 km of their border is dropped, and points outside any US state are dropped (fail closed). |
