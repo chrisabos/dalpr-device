@@ -15,6 +15,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,7 +24,9 @@ KEEP = 200
 
 
 class DriveLog:
-    def __init__(self, directory: str | os.PathLike, version: str, counters, clock=time.time, keep: int = KEEP):
+    def __init__(self, directory: str | os.PathLike, version: str, counters, clock=time.time, keep: int = KEEP,
+                 scenes=None):
+        self.scenes = scenes  # device/scene.py: its counters go in the summary
         self.dir, self.version, self.counters, self.clock, self.keep = Path(directory), version, counters, clock, keep
         self.started = clock()
         stamp = datetime.fromtimestamp(self.started, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -75,6 +78,9 @@ class DriveLog:
         s["photos_uploaded"] = s.get("photos_uploaded", 0) + summary.get("photos", 0)
         if summary.get("photos_dropped"):
             s["photos_dropped"] = s.get("photos_dropped", 0) + summary["photos_dropped"]
+        for k in ("scenes", "scenes_dropped"):
+            if summary.get(k):
+                s[k] = s.get(k, 0) + summary[k]
         for k, v in summary.get("results", {}).items():
             s["results"][k] = s["results"].get(k, 0) + v
         for k, v in summary.get("rejected_reasons", {}).items():
@@ -100,6 +106,7 @@ class DriveLog:
              "reads_cut_off": getattr(c, "cut_off", 0),
              "photos": {"faces_blurred": getattr(c, "faces_blurred", 0),
                         "not_kept_no_face_check": getattr(c, "photos_no_face_check", 0)},
+             "scenes": asdict(self.scenes.counters) if self.scenes else None,
              "gps": self.gps, "frames_by_state": self.states, "upload": self.sync}
         if queue is not None:
             d["queue"] = queue
@@ -164,6 +171,11 @@ def verdict(d: dict) -> str:
     ph = d.get("photos", {})
     if ph.get("not_kept_no_face_check"):
         parts.append(f"{ph['not_kept_no_face_check']} photos not kept: face blurring unavailable (check the install)")
+    sc = d.get("scenes") or {}
+    if sc.get("failed"):
+        parts.append(f"{sc['failed']} full photos not kept: blurring unavailable (check the install)")
+    if sc.get("dropped"):
+        parts.append(f"{sc['dropped']} full photos skipped: the processor fell behind")
     up = d.get("upload", {})
     if up.get("results"):
         parts.append(f"server: {_fmt(up['results'])}")

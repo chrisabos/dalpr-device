@@ -18,6 +18,7 @@ from .geofence import Geofence
 from .gps import GpsSource
 from .photo import cut_off
 from .recognizer import Recognizer
+from .scene import Picture, SceneMaker
 from .store import Store
 from .sync import Syncer
 
@@ -51,6 +52,12 @@ class Where:
     state: str | None = None
     when: datetime | None = None
     bundle: str | None = None    # settings the frame was read with (device/tuning.py)
+    picture: Picture | None = None  # the frame, for its photos (device/scene.py)
+
+    def keep(self) -> None:
+        """This frame gave a car's best read so far (called by ``Consensus``)."""
+        if self.picture is not None and self.why is None:
+            self.picture.keep()
 
 
 @dataclass
@@ -75,7 +82,8 @@ class Counters:
 class Agent:
     def __init__(self, cfg: Config, recognizer: Recognizer, gps: GpsSource, store: Store,
                  geofence: Geofence | None = None, wall_clock=lambda: datetime.now(timezone.utc), led=None,
-                 last_fix_path: str | os.PathLike | None = None, utc_clock=None):
+                 last_fix_path: str | os.PathLike | None = None, utc_clock=None,
+                 scenes: SceneMaker | None = None):
         self.cfg, self.rec, self.gps, self.store = cfg, recognizer, gps, store
         # Time for a sighting taken with no satellite time this run: GPS-corrected clock if given.
         self.utc_clock = utc_clock or wall_clock
@@ -83,6 +91,7 @@ class Agent:
         self.last_fix_path = Path(last_fix_path) if last_fix_path else None
         self._saved = self._load_last_fix()
         self._saved_at = float("-inf")  # not 0: monotonic() can be small right after boot
+        self.scenes = scenes  # makes the full photos; None = plate photos only
         self.led = led  # status LED: blinks on every confirmed plate (device/led.py)
         self.fence = geofence or Geofence(cfg.blocked_states, cfg.border_buffer_m)
         self.consensus = Consensus(cfg.min_frames, cfg.min_confidence, cfg.track_timeout_s,
@@ -205,7 +214,7 @@ class Agent:
         self._fence_cache = (lat, lon, d)
         return d
 
-    def _where(self, utc_override: datetime | None = None) -> Where:
+    def _where(self, utc_override: datetime | None = None, picture: Picture | None = None) -> Where:
         """Judge GPS, geofence and time for the frame just read."""
         fix = self.gps.latest()
         why, pos, state, when = None, None, None, None
@@ -231,7 +240,7 @@ class Agent:
                     when = pos.utc_now or self.utc_clock()
         gps_state = None if why is None or fix is None else {
             "fix_age_s": round(fix.age(), 1), "hdop": fix.hdop, "has_utc": fix.utc is not None}
-        return Where(why, gps_state, pos, state, when, self.bundle)
+        return Where(why, gps_state, pos, state, when, self.bundle, picture)
 
     def process(self, frame, t: float, utc_override: datetime | None = None, view=None,
                 area=None) -> list[tuple[str, str]]:
@@ -253,6 +262,7 @@ class Agent:
         if frame is not None:
             x, y = view[:2]
             boxes = [(b[0] + x, b[1] + y, b[2] + x, b[3] + y) for b in boxes]
+            found = boxes  # every plate in view, also those cut off by its edge
             boxes = [b for b in boxes if not cut_off(b, view)]
             reads = [r if r.box is None else replace(r, box=(r.box[0] + x, r.box[1] + y, r.box[2] + x, r.box[3] + y))
                      for r in reads]
@@ -260,10 +270,16 @@ class Agent:
             self.counters.cut_off += sum(cut_off(r.box, area, sides=False) for r in cut_reads)
             reads = [r for r in reads if r not in cut_reads]
         # Voting can save a plate a moment after it was read, so the place and time are taken now.
-        where = self._where(utc_override) if reads else None
+        picture = None
+        if reads and frame is not None and self.cfg.save_photos:
+            picture = Picture(frame, found, {r.text: r.box for r in reads if r.box is not None},
+                              self.cfg.scene_max_width if self.scenes is not None else 0)
+        where = self._where(utc_override, picture) if reads else None
         texts = {r.box: r.text for r in reads}
         self.finds.update([(b, texts.get(b)) for b in boxes], t)
         confirmed = self.consensus.update(reads, t, frame, context=where)
+        if picture is not None:
+            picture.release()
         self.last_frame = {"infer_ms": infer_ms, "detections": self.rec.last_detections, "reads": len(reads),
                            "confirmed": [c.plate for c in confirmed]}
         return self._save(confirmed)
@@ -298,13 +314,15 @@ class Agent:
                 log.warning("confirmed plate dropped: %s", where.why)
                 continue
             jpeg = plate_box = None
+            picture = where.picture
             if self.cfg.save_photos and c.photo is not None:
                 from .faces import FaceCheckUnavailable
                 from .photo import make_photo, plate_box_header
                 try:
                     # Faces are blurred here, before the photo exists anywhere but in memory.
                     jpeg, faces = make_photo(c.photo, c.photo_plate, self.cfg.photo_max_width,
-                                             self.cfg.photo_jpeg_quality)
+                                             self.cfg.photo_jpeg_quality,
+                                             picture.others_in_crop(c.plate, self.cfg.photo_context) if picture else ())
                     plate_box = plate_box_header(c.photo_plate, c.photo)
                     if faces:
                         self.counters.faces_blurred += faces
@@ -313,13 +331,15 @@ class Agent:
                     log.error("photo not kept: %s", e)
                 except Exception:  # a photo is a nice-to-have; never lose the sighting over it
                     log.exception("photo encode failed")
-            result, _ = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
-                                       gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s, plate_box=plate_box,
-                                       bundle=where.bundle)
+            result, sid = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
+                                        gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s, plate_box=plate_box,
+                                        bundle=where.bundle)
             if result == "duplicate":
                 self.counters.duplicate += 1
             else:
                 self.counters.queued += 1
+                if self.scenes is not None and picture is not None and picture.small is not None:
+                    self.scenes.add(sid, c.plate, picture)
                 if not pos.locked:
                     self.counters.queued_without_gps_lock += 1
             log.info("%s %s conf=%.2f %s (%.5f,%.5f)%s", result, c.plate, c.confidence, where.state, pos.lat,

@@ -112,6 +112,9 @@ class FakeHttp(Fake):
             raise self.photo_fail
         self.photos.append((server_id, jpeg))
 
+    def upload_scene(self, server_id, jpeg, plate_box=None):
+        self.upload_photo(server_id, jpeg)
+
 
 def photo_store():
     s = Store(":memory:")
@@ -140,3 +143,16 @@ def test_photo_kept_when_network_drops_and_dropped_when_refused():
     assert len(s.photo_ids()) == 1
     out = Syncer(s, [FakeHttp(photo_fail=RuntimeError("backend 409"))]).sync_once()
     assert out["photos_dropped"] == 1 and s.photo_ids() == []
+
+
+def test_full_photos_go_after_every_plate_photo_and_wait_when_the_network_drops():
+    s = photo_store()
+    [sid] = s.photo_ids()
+    s.add_scene(sid, b"full")
+    http = FakeHttp()
+    assert Syncer(s, [http]).sync_once()["scenes"] == 1
+    assert http.photos == [("s0", b"jpg"), ("s0", b"full")]
+    s = photo_store()
+    s.add_scene(s.photo_ids()[0], b"full")
+    Syncer(s, [FakeHttp(photo_fail=Unavailable("down"))]).sync_once()
+    assert s.stats()["photos_waiting"] == 1 and s.stats()["scenes_waiting"] == 1

@@ -1,6 +1,6 @@
 """Plate photos: one small JPEG per confirmed plate, so a buyer can check the read themselves.
 
-* Only the vehicle around the plate is kept, never the whole frame: the crop is the plate's box
+* Only the vehicle around the plate is in it (``scene.py`` makes the full photo): the crop is the plate's box
   widened to about the width of a car's rear (``context`` x the plate width) with the plate in the
   lower part, so the photo shows the plate, the vehicle's colour and shape, and little else.
 * The crop is taken from the frame where the plate's OCR confidence was highest while the plate
@@ -10,6 +10,8 @@
   on the full-resolution crop, pixelates and blurs every face it finds, keeps the plate sharp, and
   only then shrinks and encodes. If the face check can't run, there is no photo (the text sighting
   is still kept). Unblurred pixels are never written to the queue, the disk or the network.
+* Other plates the camera found in the same picture are blurred too, so the photo of one car never
+  shows the plate of the next.
 * No metadata: OpenCV writes no EXIF, so the file carries no time or GPS. Those stay in the
   sighting record and follow its rules.
 * The JPEG lives only in the device's SQLite queue (``store.photos``) until it is uploaded,
@@ -91,17 +93,20 @@ def plate_box_header(plate_box, crop) -> str | None:
     return ",".join(f"{min(1.0, max(0.0, v)):.4f}" for v in (x1 / w, y1 / h, x2 / w, y2 / h))
 
 
-def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70) -> tuple[bytes | None, int]:
-    """Blur faces in ``crop`` (keeping ``plate_box`` sharp), then encode. Returns (jpeg, faces blurred).
+def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70,
+               other_plates=()) -> tuple[bytes | None, int]:
+    """Blur faces and ``other_plates`` in ``crop`` (keeping ``plate_box`` sharp), then encode.
+    Returns (jpeg, faces blurred).
 
     Raises ``faces.FaceCheckUnavailable`` if faces can't be checked: no photo is better than one
     that might show a face.
     """
     if crop is None:
         return None, 0
-    from .faces import blur_faces
+    from .faces import blur_faces, obscure
 
     img, n = blur_faces(crop.copy(), plate_box)
+    obscure(img, other_plates, plate_box)
     return encode_jpeg(img, max_width, quality), n
 
 

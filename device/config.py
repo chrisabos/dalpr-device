@@ -133,6 +133,10 @@ class Config:
     photo_context: float = 4.0          # crop width as a multiple of the plate's width (about a car's rear)
     photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
+    # Full photos for police (see device/scene.py): the whole picture, with faces and every other plate blurred.
+    scene_photos: bool = True           # needs save_photos
+    scene_max_width: int = 1600         # px; about 200 KB per photo
+    scene_jpeg_quality: int = 70
 
     # --- training photos (see device/training.py): the whole picture, not plate reads. Off by default ---
     training_photo_every_s: float = 0.0     # seconds between photos while driving (60 = one a minute); 0 = off

@@ -5,7 +5,8 @@
   ``photos`` table until uploaded, then are deleted. Only the newest photo of a plate is kept:
   queuing a new one drops any older one of the same plate that hasn't been sent. A photo whose
   sighting the server didn't accept, or that couldn't be uploaded within ``server_max_age_days``,
-  is deleted too. ``video``/whole frames are never stored.
+  is deleted too. Full photos (``scene.py``) follow the same rules in their own ``scenes`` table.
+  Video is never stored.
 * Repeat reads (same plate within ``dedupe_window_s`` and ``dedupe_radius_m``) are dropped
   here, so the device doesn't upload what the backend would mark ``duplicate``.
 * Each row's id is a UUID used as the backend's ``client_report_id``, so a retried upload
@@ -46,7 +47,8 @@ CREATE TABLE IF NOT EXISTS sightings (
     attempts      INTEGER NOT NULL DEFAULT 0,
     server_result TEXT,
     server_reason TEXT,
-    sent_ts       REAL
+    sent_ts       REAL,
+    server_id     TEXT                       -- backend sighting id, once accepted
 );
 CREATE INDEX IF NOT EXISTS ix_plate_ts ON sightings(plate, observed_ts);
 CREATE INDEX IF NOT EXISTS ix_status_ts ON sightings(status, observed_ts);
@@ -59,7 +61,17 @@ CREATE TABLE IF NOT EXISTS photos (
     plate_box   TEXT                         -- where the plate is in the photo (photo.plate_box_header)
 );
 CREATE INDEX IF NOT EXISTS ix_photos_ready ON photos(server_id);
+CREATE TABLE IF NOT EXISTS scenes (          -- full photos (device/scene.py), kept by the same rules
+    id          TEXT PRIMARY KEY,
+    plate       TEXT NOT NULL,
+    jpeg        BLOB NOT NULL,
+    created_ts  REAL NOT NULL,
+    server_id   TEXT,
+    plate_box   TEXT
+);
 """
+
+MAX_SCENES = 2000  # waiting to be sent, about 400 MB; past this the oldest go
 
 DAY = 86_400
 
@@ -88,6 +100,8 @@ class Store:
             self.db.execute("ALTER TABLE sightings ADD COLUMN gps_fix_age_s REAL")
         if "bundle" not in have:  # before 0.15.0
             self.db.execute("ALTER TABLE sightings ADD COLUMN bundle TEXT")
+        if "server_id" not in have:  # before full photos
+            self.db.execute("ALTER TABLE sightings ADD COLUMN server_id TEXT")
         if "plate_box" not in {r[1] for r in self.db.execute("PRAGMA table_info(photos)")}:
             self.db.execute("ALTER TABLE photos ADD COLUMN plate_box TEXT")
 
@@ -156,10 +170,12 @@ class Store:
                 # Wi-Fi dropped), so it was sent again. The server still has no photo for it.
                 replay = result == "duplicate" and r.get("reason") == ALREADY_SUBMITTED
                 if (result in ("accepted", "flagged") or replay) and r.get("sighting_id"):
-                    self.db.execute("UPDATE photos SET server_id=? WHERE id=?",
-                                    (r["sighting_id"], item["client_report_id"]))
+                    for table in ("photos", "scenes", "sightings"):
+                        self.db.execute(f"UPDATE {table} SET server_id=? WHERE id=?",
+                                        (r["sighting_id"], item["client_report_id"]))
                 else:  # rejected, or a duplicate of a different sighting of this plate: no photo needed
-                    self.db.execute("DELETE FROM photos WHERE id=?", (item["client_report_id"],))
+                    for table in ("photos", "scenes"):
+                        self.db.execute(f"DELETE FROM {table} WHERE id=?", (item["client_report_id"],))
                 self.db.execute(
                     "UPDATE sightings SET status=?, server_result=?, server_reason=?, sent_ts=?, attempts=attempts+1"
                     " WHERE id=?", (status, result, r.get("reason"), now, item["client_report_id"]))
@@ -172,23 +188,53 @@ class Store:
                                 [(b["client_report_id"],) for b in batch])
 
     # ------------------------------------------------------------------ photos
+    def add_scene(self, sighting_id: str, jpeg: bytes, plate_box: str | None = None) -> bool:
+        """Queue the full photo of a sighting added earlier. False if it isn't wanted any more: the
+        sighting is gone or was refused, or a newer one of the plate has a full photo."""
+        with self._lock:
+            s = self.db.execute("SELECT plate, observed_ts, status, server_id FROM sightings WHERE id=?",
+                                (sighting_id,)).fetchone()
+            if s is None or (s["server_id"] is None and s["status"] != "pending"):
+                return False
+            if self.db.execute("SELECT 1 FROM scenes WHERE plate=? AND created_ts > ?",
+                               (s["plate"], s["observed_ts"])).fetchone():
+                return False
+            self.db.execute("DELETE FROM scenes WHERE plate=?", (s["plate"],))
+            self.db.execute("INSERT INTO scenes(id, plate, jpeg, created_ts, server_id, plate_box) VALUES (?,?,?,?,?,?)",
+                            (sighting_id, s["plate"], sqlite3.Binary(jpeg), s["observed_ts"], s["server_id"], plate_box))
+            self.db.execute("DELETE FROM scenes WHERE id NOT IN"
+                            " (SELECT id FROM scenes ORDER BY created_ts DESC LIMIT ?)", (MAX_SCENES,))
+            return True
+
+    def next_scenes(self, limit: int) -> list[dict]:
+        """Like ``next_photos``, for full photos."""
+        return self._next("scenes", limit)
+
     def next_photos(self, limit: int) -> list[dict]:
         """Photos whose sighting the server accepted, oldest first: {id, server_id, jpeg, plate_box}."""
+        return self._next("photos", limit)
+
+    def _next(self, table: str, limit: int) -> list[dict]:
         with self._lock:
-            rows = self.db.execute("SELECT id, server_id, jpeg, plate_box FROM photos WHERE server_id IS NOT NULL"
+            rows = self.db.execute(f"SELECT id, server_id, jpeg, plate_box FROM {table} WHERE server_id IS NOT NULL"
                                    " ORDER BY created_ts LIMIT ?", (limit,)).fetchall()
         return [{"id": r["id"], "server_id": r["server_id"], "jpeg": bytes(r["jpeg"]),
                  "plate_box": r["plate_box"]} for r in rows]
 
     def photos_ready(self) -> int:
-        """Photos whose sighting the server accepted, still to upload."""
+        """Photos of both kinds whose sighting the server accepted, still to upload."""
         with self._lock:
-            return self.db.execute("SELECT COUNT(*) FROM photos WHERE server_id IS NOT NULL").fetchone()[0]
+            return sum(self.db.execute(f"SELECT COUNT(*) FROM {t} WHERE server_id IS NOT NULL").fetchone()[0]
+                       for t in ("photos", "scenes"))
 
     def photo_done(self, photo_id: str) -> None:
         """Uploaded, or refused for good: delete it either way."""
         with self._lock:
             self.db.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+
+    def scene_done(self, photo_id: str) -> None:
+        with self._lock:
+            self.db.execute("DELETE FROM scenes WHERE id=?", (photo_id,))
 
     def photo_ids(self) -> list[str]:
         with self._lock:
@@ -206,10 +252,10 @@ class Store:
             n = cur.rowcount
             # Photos: past the server's age limit (it would refuse them), or their sighting will never
             # be sent (expired / purged before upload).
-            p = self.db.execute(
-                "DELETE FROM photos WHERE created_ts < ? OR (server_id IS NULL AND id NOT IN"
+            p = sum(self.db.execute(
+                f"DELETE FROM {table} WHERE created_ts < ? OR (server_id IS NULL AND id NOT IN"
                 " (SELECT id FROM sightings WHERE status='pending'))",
-                (now - self.server_max_age_s,)).rowcount
+                (now - self.server_max_age_s,)).rowcount for table in ("photos", "scenes"))
         if n or p:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return n
@@ -219,8 +265,9 @@ class Store:
         with self._lock:
             rows = self.db.execute("SELECT status, COUNT(*) n FROM sightings GROUP BY status").fetchall()
             oldest = self.db.execute("SELECT MIN(observed_at) FROM sightings").fetchone()[0]
-            photos = self.db.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
-        return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest, "photos_waiting": photos}
+            photos, scenes = (self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("photos", "scenes"))
+        return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest, "photos_waiting": photos,
+                "scenes_waiting": scenes}
 
     def all(self) -> list[dict]:
         with self._lock:

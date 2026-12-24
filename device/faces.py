@@ -41,23 +41,24 @@ class FaceCheckUnavailable(RuntimeError):
     """The face detector could not run, so the photo must not be kept."""
 
 
-_lock = threading.Lock()
-_detector = None
+# One detector per thread: its input size is set per call, and the camera loop must not wait for the
+# low-priority thread that makes full photos (scene.py).
+_local = threading.local()
 
 
 def _get_detector():
-    global _detector
-    with _lock:
-        if _detector is None:
-            try:
-                import cv2
-                if not MODEL.is_file():
-                    raise FileNotFoundError(MODEL)
-                _detector = cv2.FaceDetectorYN.create(str(MODEL), "", (320, 320),
-                                                      SCORE_THRESHOLD, NMS_THRESHOLD, 5000)
-            except Exception as e:  # missing model, old OpenCV without FaceDetectorYN, bad file
-                raise FaceCheckUnavailable(f"face detector unavailable: {e}") from e
-        return _detector
+    detector = getattr(_local, "detector", None)
+    if detector is None:
+        try:
+            import cv2
+            if not MODEL.is_file():
+                raise FileNotFoundError(MODEL)
+            detector = cv2.FaceDetectorYN.create(str(MODEL), "", (320, 320),
+                                                 SCORE_THRESHOLD, NMS_THRESHOLD, 5000)
+        except Exception as e:  # missing model, old OpenCV without FaceDetectorYN, bad file
+            raise FaceCheckUnavailable(f"face detector unavailable: {e}") from e
+        _local.detector = detector
+    return detector
 
 
 def available() -> bool:
@@ -80,9 +81,8 @@ def detect(img) -> list[tuple[int, int, int, int]]:
                                               interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     d = _get_detector()
     try:
-        with _lock:  # one shared detector object; its input size is set per call
-            d.setInputSize((src.shape[1], src.shape[0]))
-            _, faces = d.detect(src)
+        d.setInputSize((src.shape[1], src.shape[0]))
+        _, faces = d.detect(src)
     except Exception as e:
         raise FaceCheckUnavailable(f"face detection failed: {e}") from e
     out = []

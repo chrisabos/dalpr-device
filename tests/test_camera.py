@@ -22,18 +22,19 @@ def test_roi_validation(bad):
 
 
 def test_capture_adds_headroom_above_the_roi_for_photos():
-    cfg = Config()
+    cfg = Config(scene_photos=False)
     x, y, w, h = roi_pixels(cfg.roi, 4608, 2592, align=16)
     (cx, cy, cw, ch), look, _ = capture_rects(cfg, 4608, 2592, align=16)
     assert (cx, cw) == (x, w) and cy + ch == y + h      # same sides and bottom, taller at the top
     assert 240 <= y - cy <= 260 and cy % 16 == 0 and ch % 16 == 0
     assert look == (0, y - cy, w, h)                     # and what is read has not moved
     assert capture_rects(Config(save_photos=False), 4608, 2592, 16)[:2] == ((x, y, w, h), (0, 0, w, h))
-    assert capture_rects(Config(roi=[0, 0.05, 1, 0.5]), 1000, 1000)[:2] == ((0, 0, 1000, 550), (0, 50, 1000, 500))
+    assert capture_rects(Config(roi=[0, 0.05, 1, 0.5], scene_photos=False), 1000, 1000)[:2] == ((0, 0, 1000, 550), (0, 50, 1000, 500))
 
 
-def test_training_photos_capture_the_whole_picture_and_move_nothing_else():
-    off, on = Config(), Config(training_photo_every_s=60)
+@pytest.mark.parametrize("on", [Config(training_photo_every_s=60, scene_photos=False), Config(scene_photos=True)])
+def test_whole_photos_capture_the_whole_picture_and_move_nothing_else(on):
+    off = Config(scene_photos=False)
     (ox, oy, _, _), look0, meter0 = capture_rects(off, 4608, 2592, 16)
     rect, look, meter = capture_rects(on, 4608, 2592, 16)
     assert rect == (0, 0, 4608, 2592)
@@ -119,7 +120,7 @@ def picam(monkeypatch):
 def test_pi_camera_frames_are_the_upright_roi(picam, monkeypatch, rotation):
     upright = np.random.default_rng(0).integers(0, 255, (320, 640, 3), np.uint8)
     monkeypatch.setattr(picam, "scene", upright[::-1, ::-1] if rotation else upright)
-    cfg = Config(capture_size=[640, 320], camera_rotation=rotation)
+    cfg = Config(capture_size=[640, 320], camera_rotation=rotation, scene_photos=False)
     _, frame, look = next(PiCameraSource(cfg).frames())
     x, y, w, h = roi_pixels(cfg.roi, 640, 320, align=16)
     assert (cut(frame, look) == upright[y:y + h, x:x + w]).all()

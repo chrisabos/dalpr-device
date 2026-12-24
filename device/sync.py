@@ -14,6 +14,7 @@ until the device is re-registered.
 
 Photos go after the sightings, over HTTPS only (``PUT /v1/sightings/{id}/photo``): the BLE
 relay is too slow for images, so when only the phone relay is up they wait for WiFi/hotspot.
+Full photos (``device/scene.py``) follow, the same way (``PUT /v1/sightings/{id}/scene``).
 Daily miles driven and hours online (``device/metrics.py``) go after those, the same way
 (``POST /v1/device/metrics``). Last, the counts per settings bundle are sent and the bundles to run come
 back (``POST /v1/device/tuning``, ``device/tuning.py``).
@@ -109,6 +110,11 @@ class HttpTransport(Transport):
         Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change.
         """
         return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
+                             headers={"X-Plate-Box": plate_box} if plate_box else None)
+
+    def upload_scene(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
+        """The full photo of a sighting (device/scene.py). Raises like ``upload_photo``."""
+        return self._request("PUT", f"/v1/sightings/{server_id}/scene", raw=jpeg, content_type="image/jpeg",
                              headers={"X-Plate-Box": plate_box} if plate_box else None)
 
     def send_metrics(self, days: list[dict]) -> dict:
@@ -274,27 +280,34 @@ class Syncer:
         return summary
 
     def _upload_photos(self, t: Transport, summary: dict) -> None:
+        """Plate photos first, then the larger full photos."""
         if not hasattr(t, "upload_photo") or self.photos_per_sync <= 0:
             return
-        for p in self.store.next_photos(self.photos_per_sync):
+        if self._upload(t.upload_photo, self.store.next_photos, self.store.photo_done, "photos", summary):
+            self._upload(t.upload_scene, self.store.next_scenes, self.store.scene_done, "scenes", summary)
+
+    def _upload(self, send, waiting, done, name: str, summary: dict) -> bool:
+        """Send up to ``photos_per_sync`` photos of one kind. False if the connection failed."""
+        for p in waiting(self.photos_per_sync):
             self._busy()
             try:
-                t.upload_photo(p["server_id"], p["jpeg"], p["plate_box"])
+                send(p["server_id"], p["jpeg"], p["plate_box"])
             except Unavailable as e:
                 log.info("photo upload paused: %s", e)
-                return
+                return False
             except AuthError as e:
                 log.error("auth failed: %s", e)
                 self.auth_failed = True
                 summary["error"] = "auth"
-                return
+                return False
             except Exception as e:  # 404 purged / 409 newer photo exists / 413 too big: won't change
                 log.warning("photo refused, dropping it: %s", e)
-                self.store.photo_done(p["id"])
-                summary["photos_dropped"] = summary.get("photos_dropped", 0) + 1
+                done(p["id"])
+                summary[f"{name}_dropped"] = summary.get(f"{name}_dropped", 0) + 1
                 continue
-            self.store.photo_done(p["id"])
-            summary["photos"] = summary.get("photos", 0) + 1
+            done(p["id"])
+            summary[name] = summary.get(name, 0) + 1
+        return True
 
     def _send_metrics(self, t: Transport, summary: dict) -> None:
         if self.metrics is None or not hasattr(t, "send_metrics") or self.auth_failed:

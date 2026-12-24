@@ -42,7 +42,7 @@ def rotated_rect(rect: tuple[int, int, int, int], width: int, height: int,
 
 def wants_whole_picture(cfg) -> bool:
     """Does anything need everything the camera sees, not just the part plates are looked for in?"""
-    return cfg.training_photo_every_s > 0
+    return cfg.training_photo_every_s > 0 or (cfg.save_photos and cfg.scene_photos)
 
 
 def capture_rects(cfg, width: int, height: int, align: int = 2):

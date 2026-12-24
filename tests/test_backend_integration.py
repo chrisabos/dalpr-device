@@ -189,3 +189,38 @@ def test_server_is_told_where_the_plate_is(client, monkeypatch):
               photo=cv2.imencode(".jpg", np.zeros((200, 400, 3), np.uint8))[1].tobytes())
     out = Syncer(store, [HttpTransport("http://backend", key, opener=opener_for(client))]).sync_once()
     assert out["photos"] == 1 and seen == [(200, 50, 300, 100)]
+
+
+def test_full_photo_reaches_the_police(client):
+    """Two cars in one picture: a lookup of one shows the whole picture, without the other's plate."""
+    import cv2
+    import numpy as np
+    from device.scene import SceneMaker
+    key = client.post("/v1/contributors", json={"email": "scene@example.com"}).json()["api_key"]
+    store = Store(":memory:")
+    frame = np.random.default_rng(1).integers(0, 255, (900, 1600, 3), dtype=np.uint8)
+    ours, theirs = (300, 400, 440, 470), (1000, 400, 1140, 470)
+    maker = SceneMaker(store, lambda img: [])
+    agent = Agent(Config(), ScriptedRecognizer({i: [PlateRead("ABC123", 0.95, ours), PlateRead("XYZ789", 0.95, theirs)]
+                                                for i in range(3)}), StaticGps(30.2672, -97.7431), store, scenes=maker)
+    for i in range(3):
+        agent.process(frame, i * 0.2)
+    assert maker.finish(20)
+    maker.close()
+    out = Syncer(store, [HttpTransport("http://backend", key, opener=opener_for(client))]).sync_once()
+    assert out["scenes"] == 2 and store.stats()["scenes_waiting"] == 0
+
+    b = client.post("/v1/buyers", json={"email": "pd@example.gov", "organization_name": "Example PD",
+                                        "organization_type": "law_enforcement_agency", "license_number": "ORI1",
+                                        "jurisdiction": "TX", "declared_purposes": ["law_enforcement"]}).json()
+    client.post(f"/v1/admin/buyers/{b['user_id']}/verify", json={"approve": True}, headers={"X-API-Key": "test-admin"})
+    h = {"X-API-Key": b["api_key"]}
+    pid = client.post("/v1/purchases", headers=h, json={"plate": "XYZ789", "purpose": "law_enforcement",
+                                                       "case_reference": "C-1", "idempotency_key": "k-00000002"}
+                      ).json()["purchase_id"]
+    got = client.get(client.get(f"/v1/purchases/{pid}", headers=h).json()["scene_url"], headers=h)
+    img = cv2.imdecode(np.frombuffer(got.content, np.uint8), cv2.IMREAD_COLOR)
+
+    def detail(b):
+        return np.abs(np.diff(img[b[1]:b[3], b[0]:b[2]].astype(int), axis=1)).mean()
+    assert img.shape == (900, 1600, 3) and detail(theirs) > 3 * detail(ours)
