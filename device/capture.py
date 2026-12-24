@@ -1,4 +1,4 @@
-"""Frame sources. Frames live in memory only; nothing here writes images to disk (the one
+"""Frame sources. Frames live in memory only; nothing here writes images to disk (the
 photos of each confirmed plate are made in ``consensus``/``photo`` and ``scene``).
 
 Each source yields ``(t, frame, look)`` where ``t`` is seconds on the source's clock: wall
