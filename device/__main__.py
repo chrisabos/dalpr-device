@@ -329,6 +329,8 @@ def cmd_run(cfg, a):
         cfg.focus_mode = "fixed"
     if a.no_photos:
         cfg.save_photos = False
+    if a.no_scene_photos:
+        cfg.scene_photos = False
     source = open_source(a.source, cfg)
     is_file = not (a.source == "picam" or a.source.isdigit())
     # Video files run on their own timeline; drive the simulated GPS from it.
@@ -371,7 +373,11 @@ def cmd_run(cfg, a):
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
     parked = False
-    agent = Agent(cfg, recognizer, gps, store, led=led,
+    scenes = None  # full photos for police, with every other plate blurred
+    if cfg.save_photos and cfg.scene_photos:
+        from .scene import PlateFinder, SceneMaker
+        scenes = SceneMaker(store, PlateFinder(cfg.detector_model), cfg.scene_jpeg_quality)
+    agent = Agent(cfg, recognizer, gps, store, led=led, scenes=scenes,
                   last_fix_path=None if a.sim_gps else Path(cfg.home) / "last_fix.json",
                   utc_clock=lambda: datetime.fromtimestamp(clock.now(), timezone.utc))
     # Heartbeat for the updater: idle or not, and proof a new version came up. No plates, no position.
@@ -381,7 +387,7 @@ def cmd_run(cfg, a):
     beat = ActivityFile(Path(cfg.home) / "activity.json", __version__)
     beat.beat(force=True)
     # Per-run summary (counts only) that survives power cuts: `python -m device drives`.
-    drive = DriveLog(Path(cfg.home) / "drives", __version__, agent.counters)
+    drive = DriveLog(Path(cfg.home) / "drives", __version__, agent.counters, scenes=scenes)
     drive.write(force=True)
     bg = Background(syncer, store, cfg.sync_interval_s, clock=clock, on_sync=drive.add_sync).start()
 
@@ -512,6 +518,10 @@ def cmd_run(cfg, a):
         agent.flush()  # cars still being voted on when the run ended
         if flog:
             flog.close()
+        if scenes:
+            # Finish the pictures still in memory. Longer once parked: nothing else needs the processor.
+            scenes.finish(60 if parked or is_file else 10)
+            scenes.close()
         training.wait()
         bg.stop()
         if tuner:
@@ -669,6 +679,8 @@ def main(argv=None):
     run.add_argument("--full-frame", action="store_true", help="detect on the whole frame instead of the ROI")
     run.add_argument("--fixed-focus", action="store_true",
                      help="keep focus at lens_position and don't zoom (default: follow speed)")
+    run.add_argument("--no-scene-photos", action="store_true",
+                     help="don't keep the full photo of each plate's surroundings, only the vehicle")
     run.add_argument("--no-photos", action="store_true", help="don't keep plate photos (text sightings only)")
     run.add_argument("--field-log", help="CSV of per-frame read stats for field tests (no plate text)")
     run.add_argument("--no-poweroff", action="store_true", help="after a parked upload, exit instead of powering off")

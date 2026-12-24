@@ -2,7 +2,7 @@
 
 ``FastAlprRecognizer`` wraps the open-source fast-alpr library (MIT): a YOLOv9-tiny plate
 detector and a CCT OCR model, both ONNX, run on the CPU (or a Hailo/Coral later).
-Frames are processed in memory only; only ``photo.py``'s small vehicle crop is ever kept.
+Frames are processed in memory only; only the photos made by ``photo.py`` and ``scene.py`` are kept.
 """
 from __future__ import annotations
 

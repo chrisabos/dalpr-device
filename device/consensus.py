@@ -145,6 +145,8 @@ class Consensus:
         if v.emitted or r.confidence <= v.best_conf:
             return
         v.best_conf, v.context = r.confidence, context
+        if hasattr(context, "keep"):  # it may hold the frame, which is gone after this call
+            context.keep()
         if self.photos and r.box is not None:
             from .photo import crop_vehicle, plate_in_crop
             c = crop_vehicle(frame, r.box, self.photo_context)
@@ -159,5 +161,5 @@ class Consensus:
             return []
         v.emitted = True
         c = Confirmed(text, round(mean, 4), tr.last_seen, len(v.confs), v.photo, v.photo_plate, v.context)
-        v.photo, v.photo_plate = None, None  # handed over; don't hold frames for the rest of the pass
+        v.photo, v.photo_plate, v.context = None, None, None  # handed over; don't hold frames for the rest of the pass
         return [c]

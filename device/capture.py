@@ -1,5 +1,5 @@
-"""Frame sources. Frames live in memory only; nothing here writes images to disk (the one
-vehicle crop per confirmed plate is made in ``consensus``/``photo``).
+"""Frame sources. Frames live in memory only; nothing here writes images to disk (the
+photos of each confirmed plate are made in ``consensus``/``photo`` and ``scene``).
 
 Each source yields ``(t, frame, look)`` where ``t`` is seconds on the source's clock: wall
 (monotonic) time for live cameras, the video timeline for files, so a 10-minute clip
@@ -42,7 +42,7 @@ def rotated_rect(rect: tuple[int, int, int, int], width: int, height: int,
 
 def wants_whole_picture(cfg) -> bool:
     """Does anything need everything the camera sees, not just the part plates are looked for in?"""
-    return cfg.training_photo_every_s > 0
+    return cfg.training_photo_every_s > 0 or (cfg.save_photos and cfg.scene_photos)
 
 
 def capture_rects(cfg, width: int, height: int, align: int = 2):

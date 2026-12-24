@@ -54,6 +54,9 @@ building one at home. The server it uploads to is
   device for more than 21 days, uploaded or not.
 - **Optionally sends one small photo per plate**, with every face blurred on the device before the
   photo even exists, so the agency can check the read was right.
+- **Sends police the full photo too.** One picture of everything the camera saw, about 250 KB, for each
+  saved plate, so an agency can see where the car was. Only that car's plate stays readable: the
+  camera blurs every other plate and every face it finds first. Turn it off with `--no-scene-photos`.
 - **Can help train the plate reader, if you turn it on.** `dalpr training-photos on` sends one whole
   picture about once a minute while driving, faces blurred, with no time or position. Off by default.
 - **Updates itself**, safely: only signed releases from this repository, only when the car is parked,
@@ -111,7 +114,8 @@ for them.
 
 | Rule | Where |
 |---|---|
-| No video, and no full frames unless you turn on training photos | Frames stay in memory (`capture.py`, `agent.py`). By default the only image kept is one vehicle crop per confirmed plate (`photo.py`, ≤640 px, no EXIF), deleted once uploaded; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
+| No video | Frames stay in memory (`capture.py`, `agent.py`). By default two images are kept per saved plate, both deleted once uploaded: a vehicle crop (`photo.py`, ≤640 px) and the full photo (`scene.py`, ≤1600 px). Neither has EXIF; a newer photo of the same plate replaces an unsent older one. The sighting upload is a fixed set of text fields (tested). Turn photos off entirely with `--no-photos`. |
+| Only the plate police searched for is readable | Each saved plate gets its own copy of the full photo, with every other plate found in it blurred, whether it was read or not (`scene.py`). A second look at a lower threshold catches plates the reader passed over. Neighbours' plates in the vehicle crop are blurred as well. If either blur can't run, there is no full photo. Only police agencies and the operator's staff can open full photos, every view is logged, and they are deleted with the sighting. |
 | Training photos are off until you turn them on | With `dalpr training-photos on`, one whole picture about once a minute at full size is face-blurred and queued, then deleted here once uploaded (`training.py`). Only while the car is driving with a GPS lock, never in or near a blocked state. The upload names the state, so its rules can be applied, and says whether it was day or night, the picture's settings, where the plate finder saw plates, and a random number shared by the photos of one drive. It carries no plate text, time or position; the server doesn't store the state or whose camera it was. Other cars' plates stay readable in the picture. `dalpr training-photos off` stops it. |
 | Faces are blurred before a photo exists | `faces.py` runs the YuNet face detector on the crop, pixelates and blurs every face (tuned to over-blur), keeps the plate sharp, and only then makes the JPEG. If the detector can't run, no photo is kept (fail closed). The server re-checks every photo, and is told where the plate is so it keeps that sharp too. |
 | 21-day local retention | `Store.purge` deletes anything older than 21 days, uploaded or not, every hour. Uploaded rows go sooner. SQLite `secure_delete` overwrites deleted rows. |
@@ -257,8 +261,9 @@ You never see which agency looked up a sighting or why, and agencies never see w
 ## FAQ
 
 **Does it record video, like a dash cam?** No. Frames are processed in memory and dropped. The only
-image ever kept is one small, face-blurred crop of the vehicle around each plate, and you can turn
-that off.
+images kept are two stills per saved plate, one of the vehicle and one of the whole view, with faces
+and other cars' plates blurred, plus training photos if you turn those on. You can turn
+all of them off (`--no-photos`), or only the whole view (`--no-scene-photos`).
 
 **Does it need the internet while I drive?** No. It reads offline and uploads later over WiFi.
 A phone hotspot just gets data in sooner (sightings must reach the server within 3 days).
@@ -316,7 +321,9 @@ need tests that prove the new behaviour.
 4. **The Bluetooth phone relay is a scaffold.** The protocol is tested over TCP; the real GATT layer
    needs the companion app, which isn't built yet. Use a phone hotspot for now.
 5. **Face blurring can miss some faces** (side views, heavy shadow, very small). It over-blurs, the
-   crop keeps little beyond the vehicle, and the server checks again.
+   server checks again. Blurring other cars' plates in full photos can miss one too, and the server
+   can't check that: in tests on 222 public car photos at four sizes, 1 of 856 plates was missed while
+   still readable by software.
 6. **Device identity is an API key on the SD card.** Per-device revocable keys are next.
 7. **The geofence outlines are simplified**, hence the 2 km border buffer. Counsel should confirm
    the blocked-state list.
