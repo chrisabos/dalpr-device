@@ -126,3 +126,38 @@ def test_camera_is_upside_down_by_default_and_odd_angles_are_refused(picam):
     assert Config().camera_rotation == 180
     with pytest.raises(ValueError):
         PiCameraSource(Config(camera_rotation=90))
+
+
+def test_the_shutter_slows_only_when_gain_has_run_out():
+    g = GainController(target=110, max_gain=16, shutter_us=1000, night_shutter_us=4000)
+    seen = []
+    for _ in range(30):
+        g.update(10)
+        seen.append((g.gain, g.shutter_us))
+    assert seen[-1] == (16, 4000)
+    assert all(shutter == 1000 or gain == 16 for gain, shutter in seen)
+    for _ in range(30):                     # and comes back first when it gets light
+        g.update(250)
+    assert g.gain == 1.0 and g.shutter_us == 1000
+
+
+@pytest.mark.parametrize("night", [0, 500, 1000])
+def test_night_shutter_off_or_shorter_changes_nothing(night):
+    g = GainController(target=110, shutter_us=1000, night_shutter_us=night)
+    for _ in range(30):
+        g.update(5)
+    assert g.gain == 16 and g.shutter_us == 1000
+
+
+def test_camera_takes_up_the_night_shutter_and_a_changed_one(picam, monkeypatch):
+    monkeypatch.setattr(picam, "scene", np.full((320, 640, 3), 4, np.uint8))
+    cfg = Config(capture_size=[640, 320])
+    src = PiCameraSource(cfg)
+    assert src.cam.ctrl["ExposureTime"] == 1000
+    frames = src.frames()
+    for _ in range(60):
+        next(frames)
+    assert src.cam.ctrl["ExposureTime"] == 4000 and src.cam.ctrl["AnalogueGain"] == 16
+    cfg.night_shutter_us = 0
+    src.tune(cfg)
+    assert src.cam.ctrl["ExposureTime"] == 1000

@@ -81,7 +81,7 @@ building one at home. The server it uploads to is
 ```
 
 **On the device.** The camera runs its full 12 MP sensor at a fast 1/1000 s shutter (so passing
-plates don't blur), crops to the band of the image where plates actually appear (the car ahead,
+plates don't blur; down to 1/250 s in the dark), crops to the band of the image where plates actually appear (the car ahead,
 the next lanes, parked cars), and hands that crop at full resolution to the plate detector. Focus
 is fixed so that everything from 5 to 50 m is sharp. Each plate that passes the 3-frame vote is checked against a fresh GPS fix and the
 geofence, then written to the local queue with the satellites' UTC time. A Pi 4 manages about
@@ -210,6 +210,7 @@ If you turned on SSH in Imager, these commands help (`dalpr` is a shortcut the i
 ```bash
 dalpr drives          # what each drive read, saved and dropped, and why
 dalpr status          # registration, queue, last run, miles and hours so far
+dalpr focus-check     # does the lens focus where it should? (stop the service first)
 dalpr gps-check       # satellites, fix, and what's wrong if there's none
 dalpr led-test --colors   # check the LED wiring: red, green, blue, then white
 journalctl -u alpr-device -f      # live log
