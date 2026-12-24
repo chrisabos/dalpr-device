@@ -8,7 +8,8 @@ can be processed faster than real time with consistent timestamps.
 ``look`` is the region of interest (``roi``) inside ``frame``, as a pixel rect (x, y, w, h): plates
 are only looked for in there, one full-resolution part at a time (``optics.views``). ``frame`` also has
 some picture above it (``photo_headroom``), so the photo of a plate near the top of ``look`` still
-shows the car. With photos off, ``frame`` is exactly the region of interest.
+shows the car. With photos off, ``frame`` is exactly the region of interest; when whole pictures are
+wanted (``wants_whole_picture``), it is everything the camera sees.
 """
 from __future__ import annotations
 
@@ -39,20 +40,29 @@ def rotated_rect(rect: tuple[int, int, int, int], width: int, height: int,
     return (width - x - w, height - y - h, w, h) if rotation else rect
 
 
+def wants_whole_picture(cfg) -> bool:
+    """Does anything need everything the camera sees, not just the part plates are looked for in?"""
+    return cfg.training_photo_every_s > 0
+
+
 def capture_rects(cfg, width: int, height: int, align: int = 2):
     """(what to capture, the ROI inside it, the metering area inside it), pixel rects (x, y, w, h).
 
-    The captured part is the ROI plus ``photo_headroom`` of the picture's height above it, for photos.
+    The captured part is the ROI plus ``photo_headroom`` of the picture's height above it, for photos, or the
+    whole picture if anything wants it.
     """
     x, y, w, h = roi_pixels(cfg.roi, width, height, align)
     extra = max(0.0, cfg.photo_headroom) * height if cfg.save_photos else 0
-    top = max(0, y - int(extra) // align * align)
+    left, top, right, bottom = x, max(0, y - int(extra) // align * align), x + w, y + h
+    if wants_whole_picture(cfg):
+        left, top, right, bottom = 0, 0, width, height
     # Brightness is measured on the road, not on a bright sky that would turn the gain down and
     # darken the plates. If the ROI has no such part (another lens), the whole ROI is measured.
     mx, my, mw, mh = roi_pixels(cfg.meter_area, width, height)
     x1, y1, x2, y2 = max(mx, x), max(my, y), min(mx + mw, x + w), min(my + mh, y + h)
-    meter = (x1 - x, y1 - top, x2 - x1, y2 - y1) if x2 - x1 >= 16 and y2 - y1 >= 16 else (0, y - top, w, h)
-    return (x, top, w, y + h - top), (0, y - top, w, h), meter
+    look = (x - left, y - top, w, h)
+    meter = (x1 - left, y1 - top, x2 - x1, y2 - y1) if x2 - x1 >= 16 and y2 - y1 >= 16 else look
+    return (left, top, right - left, bottom - top), look, meter
 
 
 def cut(frame, rect: tuple[int, int, int, int]):
@@ -182,7 +192,7 @@ class PiCameraSource:
     """Raspberry Pi camera via Picamera2, configured for reading plates from a moving car.
 
     * Full-resolution sensor mode; the ISP crops to the ROI plus the photo headroom above it
-      (``ScalerCrop``) and outputs it at native resolution, so no pixels are lost and full 12 MP frames never cross memory.
+      (``ScalerCrop``) and outputs it at native resolution, so no pixels are lost. The full 12 MP picture is captured only if ``wants_whole_picture``.
     * With ``camera_rotation`` 180 (the enclosure's mounting) the matching sensor area is cropped and
       every frame is turned upright here, so detection, OCR, zoom and photos all see it the right way up.
     * Fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue gain in dim

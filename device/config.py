@@ -134,6 +134,9 @@ class Config:
     photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
 
+    # --- training photos (see device/training.py): the whole picture, not plate reads. Off by default ---
+    training_photo_every_s: float = 0.0     # seconds between photos while driving (60 = one a minute); 0 = off
+
     # --- GPS ---
     max_fix_age_s: float = 3.0          # older fix => no GPS lock
     max_hdop: float = 5.0               # worse precision => no GPS lock

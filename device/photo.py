@@ -105,14 +105,27 @@ def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70) ->
     return encode_jpeg(img, max_width, quality), n
 
 
-def encode_jpeg(img, max_width: int = 640, quality: int = 70) -> bytes | None:
+def shrink(img, max_width: int):
+    """``img`` at most ``max_width`` wide; the same array if it already is."""
+    import cv2
+
+    h, w = img.shape[:2]
+    if w <= max_width:
+        return img
+    return cv2.resize(img, (max_width, max(1, round(h * max_width / w))), interpolation=cv2.INTER_AREA)
+
+
+def encode_jpeg(img, max_width: int = 640, quality: int = 70, max_bytes: int | None = None) -> bytes | None:
+    """``max_bytes``: lower the quality until the JPEG fits (a dark, noisy picture is much larger); None if it can't."""
     if img is None:
         return None
     import cv2
 
-    h, w = img.shape[:2]
-    if w > max_width:
-        img = cv2.resize(img, (max_width, max(1, round(h * max_width / w))), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, int(quality),
-                                         cv2.IMWRITE_JPEG_OPTIMIZE, 1])
-    return buf.tobytes() if ok else None
+    img = shrink(img, max_width)
+    for q in range(int(quality), 0, -10):
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, q, cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+        if not ok:
+            return None
+        if max_bytes is None or len(buf) <= max_bytes:
+            return buf.tobytes()
+    return None

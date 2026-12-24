@@ -203,3 +203,32 @@ def test_upload_sends_the_photo_and_where_the_plate_is():
     t.upload_photo("s2", b"jpeg")
     assert sent[0].data == b"jpeg" and sent[0].get_header("X-plate-box") == "0.1,0.2,0.3,0.4"
     assert sent[1].get_header("X-plate-box") is None
+
+
+def test_several_plates_stay_sharp_in_a_whole_picture():
+    img = np.random.default_rng(0).integers(0, 255, (300, 600, 3), np.uint8)
+    before, plates = img.copy(), [(50, 50, 150, 100), (300, 50, 400, 100)]
+    faces.obscure(img, [(40, 40, 420, 120)], protect=plates)
+    for x1, y1, x2, y2 in plates:
+        assert (img[y1:y2, x1:x2] == before[y1:y2, x1:x2]).all()
+    assert (img[60:90, 200:250] != before[60:90, 200:250]).any()
+
+
+def test_a_wide_picture_is_shrunk_for_the_face_check_and_boxes_map_back(monkeypatch):
+    class Yunet:
+        def setInputSize(self, size):
+            self.size = size
+
+        def detect(self, img):
+            assert img.shape[1::-1] == self.size == (2304, 1296)
+            return 1, np.array([[100, 50, 20, 30] + [0] * 10 + [0.9]], np.float32)
+    monkeypatch.setattr(faces, "_get_detector", Yunet)
+    assert faces.detect(np.zeros((2592, 4608, 3), np.uint8)) == [(200, 100, 240, 160)]
+
+
+def test_quality_drops_until_the_photo_fits():
+    img = np.random.default_rng(0).integers(0, 255, (300, 600, 3), np.uint8)
+    full = encode_jpeg(img, 600, 85)
+    small = encode_jpeg(img, 600, 85, max_bytes=len(full) // 2)
+    assert len(small) <= len(full) // 2
+    assert encode_jpeg(img, 600, 85, max_bytes=100) is None
