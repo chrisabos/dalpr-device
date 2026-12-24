@@ -44,13 +44,14 @@ def test_counts_go_to_the_bundle_and_survive_a_restart(tmp_path):
     t = tuner(tmp_path)
     t.tick(0.1)
     t.tick(SETTLE_S)
-    t.add(t.current, 5, 2)
-    t.add(None, 9, 9)
+    t.add(t.current, 5, 2, {"dark.unread": 3})
+    t.add(t.current, 0, 0, {"dark.unread": 1, "kept": 2})
+    t.add(None, 9, 9, {"kept": 9})
     t.write(force=True)
     again = tuner(tmp_path, plan=None)
     assert again.run_id == t.run_id and again.bundles == PLAN["bundles"]
     c, = again.report()["counts"]
-    assert (c["bundle"], c["found"], c["read"]) == (t.active, 5, 2)
+    assert (c["bundle"], c["found"], c["read"]) == (t.active, 5, 2) and c["steps"] == {"dark.unread": 4, "kept": 2}
     assert set(json.loads((tmp_path / "tuning.json").read_text())) == {"run_id", "rotate_s", "bundles", "counts"}
 
 
@@ -229,6 +230,13 @@ def test_the_camera_loop_credits_each_bundle(tmp_path, monkeypatch):
     assert set(d) == {"best", "fast", "low"} and set(shutters) == {500, 1000} and set(tuned) == {0.3, 0.5}
     found, read = sum(c["found"] for c in d.values()), sum(c["read"] for c in d.values())
     assert 34 <= found <= 44 and 0.35 <= read / found <= 0.65     # every other car could be read
+    steps = {}
+    for c in d.values():
+        for k, n in c["steps"].items():
+            steps[k] = steps.get(k, 0) + n
+    assert read - 3 <= steps.pop("kept") <= read    # a car seen on both sides of a switch is saved once
+    assert set(steps) == {"dark.unread", "dark.read"}   # the test picture is black
+    assert steps["dark.read"] == read and sum(steps.values()) == found
     assert sum(c["seconds"] for c in d.values()) == pytest.approx(400 - 3 * len(shutters), abs=8)
     rows = Store(tmp_path / "queue.sqlite3").all()
     assert rows and {r["bundle"] for r in rows} - {None} <= set(d)

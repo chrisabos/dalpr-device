@@ -288,11 +288,12 @@ def cmd_power_check(cfg, a):
     return 0
 
 
-def _count_finds(tuner, agent, counted: tuple[int, int], bundle: str | None) -> tuple[int, int]:
+def _count_finds(tuner, agent, counted: dict, bundle: str | None) -> dict:
     """Give ``bundle`` the plates found and read since ``counted``. Returns the new ``counted``."""
-    f = agent.finds
-    tuner.add(bundle, f.found - counted[0], f.read - counted[1])
-    return f.found, f.read
+    now = agent.finds.totals()
+    new = {k: n - counted.get(k, 0) for k, n in now.items() if n != counted.get(k, 0)}
+    tuner.add(bundle, new.pop("found", 0), new.pop("read", 0), new)
+    return now
 
 
 def cmd_run(cfg, a):
@@ -382,7 +383,7 @@ def cmd_run(cfg, a):
     fps_t0 = time.monotonic()
     gps_warned = 0.0
     read_at = None              # when the last frame was read, for time per settings bundle
-    counted = (0, 0)            # plates found and read, as last given to the tuner
+    counted = {}                # plates found, read and lost on the way, as last given to the tuner
     try:
         for t, picture, look in source.frames():
             if stop["flag"]:
@@ -412,7 +413,7 @@ def cmd_run(cfg, a):
                     source.tune(cfg)
                 elif tuner.current != was:      # settled: cars in view count from here
                     agent.start_over()
-                    counted = (agent.finds.found, agent.finds.read)
+                    counted = agent.finds.totals()
                 read_at, agent.bundle = now, tuner.current
             # Focus and zoom follow speed; sweep near/mid/far while stopped (device/optics.py).
             optics = planner.update(fix.speed_mps if fix else None, t)
@@ -486,6 +487,7 @@ def cmd_run(cfg, a):
             flog.close()
         bg.stop()
         if tuner:
+            agent.finds.reset()  # judge the plates still in view too
             _count_finds(tuner, agent, counted, tuner.current)
             tuner.write(force=True)
         metrics.tick(None, confirmed=agent.counters.confirmed, saved=agent.counters.queued)  # the last frame's plates

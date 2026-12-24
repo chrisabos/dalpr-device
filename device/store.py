@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS sightings (
     gps_locked    INTEGER NOT NULL DEFAULT 1,  -- 0: no lock, lat/lon is the last known coordinate
     gps_fix_age_s REAL,                      -- age of that coordinate when the plate was seen
     bundle        TEXT,                      -- settings it was read with (device/tuning.py)
+    look          TEXT,                      -- clear, small, dark, washed or blurred (device/looks.py)
     status        TEXT NOT NULL DEFAULT 'pending',  -- pending|sent|rejected|expired
     attempts      INTEGER NOT NULL DEFAULT 0,
     server_result TEXT,
@@ -88,6 +89,8 @@ class Store:
             self.db.execute("ALTER TABLE sightings ADD COLUMN gps_fix_age_s REAL")
         if "bundle" not in have:  # before 0.15.0
             self.db.execute("ALTER TABLE sightings ADD COLUMN bundle TEXT")
+        if "look" not in have:  # before 0.21.0
+            self.db.execute("ALTER TABLE sightings ADD COLUMN look TEXT")
         if "plate_box" not in {r[1] for r in self.db.execute("PRAGMA table_info(photos)")}:
             self.db.execute("ALTER TABLE photos ADD COLUMN plate_box TEXT")
 
@@ -95,7 +98,7 @@ class Store:
     def add(self, plate: str, confidence: float | None, observed_at: datetime, lat: float, lon: float,
             jurisdiction: str, photo: bytes | None = None, *, gps_locked: bool = True,
             gps_fix_age_s: float | None = None, plate_box: str | None = None,
-            bundle: str | None = None) -> tuple[str, str | None]:
+            bundle: str | None = None, look: str | None = None) -> tuple[str, str | None]:
         """Returns (result, id). result is 'queued' or 'duplicate' (a duplicate's photo is dropped)."""
         if observed_at.tzinfo is None:
             raise ValueError("observed_at must be timezone-aware")
@@ -109,9 +112,9 @@ class Store:
             sid = str(uuid.uuid4())
             self.db.execute(
                 "INSERT INTO sightings(id, plate, confidence, observed_at, observed_ts, lat, lon, jurisdiction,"
-                " gps_locked, gps_fix_age_s, bundle) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " gps_locked, gps_fix_age_s, bundle, look) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (sid, plate, confidence, observed_at.astimezone(timezone.utc).isoformat(), ts,
-                 round(lat, 6), round(lon, 6), jurisdiction, 1 if gps_locked else 0, gps_fix_age_s, bundle))
+                 round(lat, 6), round(lon, 6), jurisdiction, 1 if gps_locked else 0, gps_fix_age_s, bundle, look))
             if photo:
                 # Only the latest photo of a plate: older unsent ones of the same plate go.
                 self.db.execute("DELETE FROM photos WHERE plate=? AND created_ts <= ?", (plate, ts))
@@ -135,7 +138,7 @@ class Store:
         return [{"client_report_id": r["id"], "plate": r["plate"], "confidence": r["confidence"],
                  "observed_at": r["observed_at"], "lat": r["lat"], "lon": r["lon"],
                  "jurisdiction": r["jurisdiction"], "gps_locked": bool(r["gps_locked"]),
-                 "gps_fix_age_s": r["gps_fix_age_s"], "bundle": r["bundle"]} for r in rows]
+                 "gps_fix_age_s": r["gps_fix_age_s"], "bundle": r["bundle"], "look": r["look"]} for r in rows]
 
     def apply_results(self, batch: list[dict], results: list[dict], now: float | None = None) -> dict:
         """Map the backend's per-item results back onto the queue."""

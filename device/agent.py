@@ -16,6 +16,7 @@ from .consensus import Consensus
 from .finds import Finds
 from .geofence import Geofence
 from .gps import GpsSource
+from .looks import look
 from .photo import cut_off
 from .recognizer import Recognizer
 from .store import Store
@@ -262,7 +263,8 @@ class Agent:
         # Voting can save a plate a moment after it was read, so the place and time are taken now.
         where = self._where(utc_override) if reads else None
         texts = {r.box: r.text for r in reads}
-        self.finds.update([(b, texts.get(b)) for b in boxes], t)
+        self.finds.update([(b, texts.get(b)) for b in boxes], t, None if frame is None else {
+            b: look(cut(frame, (b[0], b[1], b[2] - b[0], b[3] - b[1]))) for b in boxes})
         confirmed = self.consensus.update(reads, t, frame, context=where)
         self.last_frame = {"infer_ms": infer_ms, "detections": self.rec.last_detections, "reads": len(reads),
                            "confirmed": [c.plate for c in confirmed]}
@@ -290,7 +292,7 @@ class Agent:
         dropped = 0
         for c in confirmed:
             self.counters.confirmed += 1
-            self.finds.saved(c.plate)
+            looked = self.finds.saved(c.plate)
             where, pos = c.context, c.context.pos
             if where.why:
                 dropped += 1
@@ -315,11 +317,12 @@ class Agent:
                     log.exception("photo encode failed")
             result, _ = self.store.add(c.plate, c.confidence, where.when, pos.lat, pos.lon, where.state, photo=jpeg,
                                        gps_locked=pos.locked, gps_fix_age_s=pos.fix_age_s, plate_box=plate_box,
-                                       bundle=where.bundle)
+                                       bundle=where.bundle, look=looked)
             if result == "duplicate":
                 self.counters.duplicate += 1
             else:
                 self.counters.queued += 1
+                self.finds.steps["kept"] += 1
                 if not pos.locked:
                     self.counters.queued_without_gps_lock += 1
             log.info("%s %s conf=%.2f %s (%.5f,%.5f)%s", result, c.plate, c.confidence, where.state, pos.lat,

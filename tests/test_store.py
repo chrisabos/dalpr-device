@@ -34,7 +34,7 @@ def test_batch_shape_is_text_only(store):
     add(store, photo=b"jpeg")
     batch = store.next_batch(10, now=NOW.timestamp())
     assert set(batch[0]) == {"client_report_id", "plate", "confidence", "observed_at", "lat", "lon", "jurisdiction",
-                             "gps_locked", "gps_fix_age_s", "bundle"}
+                             "gps_locked", "gps_fix_age_s", "bundle", "look"}
     assert batch[0]["gps_locked"] is True
     cols = {r[1]: r[2] for r in store.db.execute("PRAGMA table_info(sightings)")}
     assert "BLOB" not in cols.values() and not any("image" in c or "photo" in c for c in cols)
