@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -93,20 +94,48 @@ def padded(box, pad: float, width: int, height: int) -> tuple[int, int, int, int
     return max(x1 - dx, 0), max(y1 - dy, 0), min(x2 + dx, width), min(y2 + dy, height)
 
 
+def model_file(name: str) -> Path | None:
+    """The file of a model we trained ourselves (see trainer/), or None if ``name`` is one of the public models.
+
+    Our own end in ``.onnx``: a full path, or just a name for one shipped in device/data."""
+    if not name.endswith(".onnx"):
+        return None
+    p = Path(name)
+    return p if p.is_absolute() else Path(__file__).parent / "data" / name
+
+
+def load_detector(name: str, conf: float):
+    own = model_file(name)
+    if own is not None:
+        try:
+            from open_image_models.detection.core.yolo_v9.inference import YoloV9Detector
+        except ImportError:  # its name before open-image-models 0.6
+            from open_image_models.detection.core.yolo_v9.inference import YoloV9ObjectDetector as YoloV9Detector
+        return YoloV9Detector(own, ["License Plate"], conf_thresh=conf)
+    from fast_alpr.default_detector import DefaultDetector
+    return DefaultDetector(model_name=name, conf_thresh=conf)
+
+
+def load_ocr(name: str):
+    """A plate reader. Our own come with their settings next to them: reader.onnx and reader.yaml."""
+    from fast_alpr.default_ocr import DefaultOCR
+    own = model_file(name)
+    if own is not None:
+        return DefaultOCR(model_path=own, config_path=own.with_suffix(".yaml"))
+    return DefaultOCR(hub_ocr_model=name)
+
+
 class FastAlprRecognizer(Recognizer):
     def __init__(self, detector_model: str, ocr_model: str, detector_conf: float = 0.4,
                  red_channel: bool = True, large_model: bool = False, pad: float = 0.0):
-        from fast_alpr import ALPR  # heavy import, only when actually used
-        from fast_alpr.default_ocr import DefaultOCR
-
-        self._load_ocr = lambda name: DefaultOCR(hub_ocr_model=name)
+        self._load_ocr = load_ocr  # heavy imports in there, only when actually used
         self._models = {}   # OCR models loaded so far
         self._ocr_model = ocr_model
         if not (large_model and self.prepare_large()):
             large_model = False
             self._models[ocr_model] = self._load_ocr(ocr_model)
         self._use(large_model, red_channel, pad)
-        self._detector = ALPR(detector_model=detector_model, detector_conf_thresh=detector_conf, ocr=self._ocr).detector
+        self._detector = load_detector(detector_model, detector_conf)
 
     def prepare_large(self) -> bool:
         """Load the larger OCR model, downloading it the first time. False if that isn't possible now."""
