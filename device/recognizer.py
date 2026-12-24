@@ -118,6 +118,11 @@ class FastAlprRecognizer(Recognizer):
                 return False
         return True
 
+    def find(self, frame) -> list[tuple[tuple[int, int, int, int], float]]:
+        """Only look for plates: [(box, confidence)]. Safe to call while another thread is in ``read``."""
+        return [((d.bounding_box.x1, d.bounding_box.y1, d.bounding_box.x2, d.bounding_box.y2), float(d.confidence))
+                for d in self._detector.predict(frame)]
+
     def tune(self, cfg) -> None:
         if not cfg.ocr_large_model and self._ocr_model not in self._models:
             self._models[self._ocr_model] = self._load_ocr(self._ocr_model)
