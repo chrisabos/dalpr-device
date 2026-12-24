@@ -1,20 +1,24 @@
 import json
 import random
 import re
+from datetime import datetime
 
 import numpy as np
 import pytest
 
+from device import sun
 from device.config import Config
 from device.sync import Syncer, Unavailable
 from device.tuning import SETTLE_S, Tuner, allowed
 
-PLAN = {"rotate_s": 60, "bundles": [{"id": "best", "settings": {}}, {"id": "fast", "settings": {"shutter_us": 500}},
-                                    {"id": "low", "settings": {"min_confidence": 0.3}}]}
+PLAN = {"rotate_s": 60, "bundles": [{"id": "best", "light": "day", "settings": {}},
+                                    {"id": "fast", "light": "day", "settings": {"shutter_us": 500}},
+                                    {"id": "low", "light": "day", "settings": {"min_confidence": 0.3}}]}
 
 
 def tuner(tmp_path, cfg=None, plan=PLAN, **kw):
     t = Tuner(cfg or Config(), tmp_path / "tuning.json", rng=random.Random(1), **kw)
+    t.light = "day"
     if plan:
         t.adopt(plan)
     return t
@@ -56,12 +60,12 @@ def test_counts_go_to_the_bundle_and_survive_a_restart(tmp_path):
     {"shutter_us": True}, {"ocr_large_model": 1}, {"min_confidence": 0}, ["shutter_us"], None])
 def test_only_listed_settings_within_limits_are_taken(tmp_path, bad):
     assert not allowed(bad)
-    t = tuner(tmp_path, plan={"bundles": [{"id": "ok", "settings": {}}, {"id": "bad", "settings": bad}]})
+    t = tuner(tmp_path, plan={"bundles": [{"id": "ok", "light": "day", "settings": {}}, {"id": "bad", "light": "day", "settings": bad}]})
     assert [b["id"] for b in t.bundles] == ["ok"] and t.report()["unsupported"] == ["bad"]
 
 
 def test_a_bundle_that_is_not_ready_sits_out(tmp_path):
-    plan = {"bundles": [{"id": "a", "settings": {}}, {"id": "big", "settings": {"ocr_large_model": True}}]}
+    plan = {"bundles": [{"id": "a", "light": "day", "settings": {}}, {"id": "big", "light": "day", "settings": {"ocr_large_model": True}}]}
     ready = {"big": False}
     t = tuner(tmp_path, plan=plan, prepare=lambda s: not s.get("ocr_large_model") or ready["big"])
     for _ in range(1000):
@@ -78,7 +82,7 @@ def test_a_bundle_that_is_not_ready_sits_out(tmp_path):
 
 def test_no_bundles_means_the_cameras_own_settings(tmp_path):
     cfg = Config(shutter_us=700)
-    t = tuner(tmp_path, cfg, plan={"bundles": [{"id": "x", "settings": {"shutter_us": 250}}]})
+    t = tuner(tmp_path, cfg, plan={"bundles": [{"id": "x", "light": "day", "settings": {"shutter_us": 250}}]})
     assert t.tick(1.0) and cfg.shutter_us == 250
     t.adopt({"bundles": []})
     assert t.tick(1.0) and cfg.shutter_us == 700 and t.current is None
@@ -129,6 +133,39 @@ def test_a_server_that_cannot_tune_does_not_stop_uploads(tmp_path, monkeypatch, 
     clock["t"] += wait + 1
     s.sync_once()
     assert len(server.reports) == 2 and not s.auth_failed
+
+
+def test_each_light_has_its_own_bundles_and_twilight_has_none(tmp_path):
+    cfg = Config()
+    t = tuner(tmp_path, cfg, plan={"bundles": PLAN["bundles"] + [
+        {"id": "dark", "light": "night", "settings": {"shutter_us": 2000}}, {"id": "old server", "settings": {}}]})
+    assert t.report()["by_light"] is True and "old server" not in [b["id"] for b in t.bundles]
+
+    def used(light):
+        t.light, seen = light, set()
+        for _ in range(900):
+            t.tick(1.0)
+            seen.add(t.active)
+        return seen
+    assert used("day") == {"best", "fast", "low"}
+    assert used(None) == {None} and cfg.shutter_us == 1000 and t.current is None
+    assert used("night") == {"dark"} and cfg.shutter_us == 2000
+    assert used("day") == {"best", "fast", "low"}
+
+
+@pytest.mark.parametrize("when, lat, lon, want", [   # sun times for Augusta GA on Dec 24: up 7:28, down 17:25 EST
+    ("2026-12-24T17:26", 33.47, -81.97, 33.1),        # solar noon: 90 - 33.47 - 23.4
+    ("2026-06-21T12:00", 0.0, 0.0, 66.6),
+])
+def test_sun_height(when, lat, lon, want):
+    assert sun.elevation(datetime.fromisoformat(when + "+00:00"), lat, lon) == pytest.approx(want, abs=0.5)
+
+
+@pytest.mark.parametrize("when, want", [
+    ("2026-12-24T12:28", None), ("2026-12-24T13:15", "day"), ("2026-12-24T21:45", "day"), ("2026-12-24T22:25", None),
+    ("2026-12-24T23:10", "night"), ("2026-12-24T05:00", "night"), ("2026-12-24T11:30", "night"), ("2026-07-04T00:15", "day")])
+def test_day_and_night_in_georgia(when, want):
+    assert sun.light(datetime.fromisoformat(when + "+00:00"), 33.47, -81.97) == want
 
 
 def test_the_camera_loop_credits_each_bundle(tmp_path, monkeypatch):
@@ -184,6 +221,7 @@ def test_the_camera_loop_credits_each_bundle(tmp_path, monkeypatch):
     monkeypatch.setenv("ALPR_LED_PIN", "-1")
     cfg_path = tmp_path / "c.json"
     cfg_path.write_text(json.dumps({"home": str(tmp_path), "save_photos": False, "side_views": False}))
+    monkeypatch.setattr(sun, "light", lambda utc, lat, lon: "day")
     Tuner(Config(), tmp_path / "tuning.json").adopt(PLAN)
     main(["--config", str(cfg_path), "run", "--source", "0", "--sim-gps", "demo/route.csv"])
 
@@ -204,7 +242,8 @@ def test_every_setting_the_server_tries_is_allowed():
     if not f.exists():
         pytest.skip("dalpr-backend not found next to dalpr-device")
     ns: dict = {}
-    exec(re.search(r"^SPACE.*?^}", f.read_text(), re.S | re.M).group(0), ns)
-    for name, (values, default) in ns["SPACE"].items():
-        assert default == getattr(Config(), name) and default in values, name
+    for block in re.findall(r"^SPACES? ?(?::[^=]*)?= \{.*?^\}", f.read_text(), re.S | re.M):
+        exec(block, ns)
+    for name, (values, default) in {**ns["SPACE"], **ns["SPACES"]["night"]}.items():
+        assert default == getattr(Config(), name, default) and default in values, name
         assert all(allowed({name: v}) for v in values), name
