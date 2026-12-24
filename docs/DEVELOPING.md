@@ -56,7 +56,8 @@ expect `alpr-backend` next to this folder, or set `ALPR_BACKEND_DIR`.
 ```
 device/
   agent.py          pipeline + background sync/purge loop
-  capture.py        Picamera2 (fixed shutter, gain loop, ROI crop), webcam, or video file
+  capture.py        Picamera2 (fast shutter, slower only in the dark; gain loop, ROI crop), webcam, or video file
+  focus.py          `focus-check`: measures how far the lens is from where it is told to focus
   recognizer.py     fast-alpr wrapper, plate normalisation (same rule as backend)
   consensus.py      multi-frame voting
   gps.py            gpsd + NMEA serial readers (GPIO UART or USB), simulated route, static, gps-check verdicts

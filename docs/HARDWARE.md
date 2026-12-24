@@ -111,7 +111,8 @@ them glow for an IR-sensitive camera.
 - 850 nm LEDs glow faint red. Many states restrict red or non-standard forward-facing lights
   on vehicles. Check your state's vehicle lighting rules before using one on public roads.
   940 nm is invisible but has noticeably less range.
-- At night, raise `max_gain` to its maximum and consider `"shutter_us": 1500`.
+- At night the camera already raises gain to `max_gain` and then slows the shutter to
+  `night_shutter_us` (1/250 s). With the illuminator, try `"night_shutter_us": 0` for less motion blur.
 
 
 ## Assembly
