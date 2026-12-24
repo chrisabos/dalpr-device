@@ -2,7 +2,7 @@
 
 ``FastAlprRecognizer`` wraps the open-source fast-alpr library (MIT): a YOLOv9-tiny plate
 detector and a CCT OCR model, both ONNX, run on the CPU (or a Hailo/Coral later).
-Frames are processed in memory only; only ``photo.py``'s small vehicle crop is ever kept.
+Frames are processed in memory only; only the photos made by ``photo.py`` and ``scene.py`` are kept.
 """
 from __future__ import annotations
 
@@ -117,6 +117,11 @@ class FastAlprRecognizer(Recognizer):
                 log.warning("larger OCR model not available (%s); using %s", e, self._ocr_model)
                 return False
         return True
+
+    def find(self, frame) -> list[tuple[tuple[int, int, int, int], float]]:
+        """Only look for plates: [(box, confidence)]. Safe to call while another thread is in ``read``."""
+        return [((d.bounding_box.x1, d.bounding_box.y1, d.bounding_box.x2, d.bounding_box.y2), float(d.confidence))
+                for d in self._detector.predict(frame)]
 
     def tune(self, cfg) -> None:
         if not cfg.ocr_large_model and self._ocr_model not in self._models:

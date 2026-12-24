@@ -30,6 +30,9 @@ from .photo import context_box, encode_jpeg, plate_box_header, shrink
 log = logging.getLogger("alpr.scene")
 
 FIND_CONF = 0.15      # blur anything that might be a plate; reading uses detector_conf (0.4)
+# On a tile of plain road the detector often answers with a box around nearly all of it, which would blur
+# half the picture. A plate this large in a tile is also found, smaller, in the whole picture.
+MAX_TILE_SHARE = 0.4
 TILE = 640            # px; the detector shrinks each tile to its own input size (384)
 TILE_OVERLAP = 100    # px, more than the width of any plate that isn't also found in the whole picture
 MAX_WAITING = 24      # pictures of about 4 MB each
@@ -78,9 +81,13 @@ class Picture:
 
 
 def same_plate(a, b) -> bool:
-    """Two boxes around one plate: the middle of one lies inside the other, and they are of similar size."""
+    """Is ``a`` a box around plate ``b``, or around a piece of it (cut by the edge of a tile)?"""
     if not a or not b:
         return False
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w > 0 and h > 0 and w * h >= 0.6 * (a[2] - a[0]) * (a[3] - a[1]):
+        return True
     x, y = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
     area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
     return b[0] <= x <= b[2] and b[1] <= y <= b[3] and max(area_a, area_b) <= 4 * min(area_a, area_b)
@@ -135,6 +142,8 @@ class PlateFinder:
             for x1, y1, x2, y2 in tiles(img.shape[1], img.shape[0]):
                 for d in detector.predict(img[y1:y2, x1:x2]):
                     b = d.bounding_box
+                    if (b.x2 - b.x1) * (b.y2 - b.y1) > MAX_TILE_SHARE * (x2 - x1) * (y2 - y1):
+                        continue
                     out.append((b.x1 + x1, b.y1 + y1, b.x2 + x1, b.y2 + y1))
         except Exception as e:
             raise PlateCheckUnavailable(f"plate detector unavailable: {e}") from e

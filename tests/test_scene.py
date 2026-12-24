@@ -85,6 +85,7 @@ def test_a_blurred_plate_cannot_be_read_back():
 
 def test_same_plate():
     assert same_plate((10, 10, 50, 30), (12, 9, 54, 31))
+    assert same_plate((44, 9, 54, 31), (12, 9, 54, 31))          # a slice of it at the edge of a tile
     assert not same_plate((10, 10, 50, 30), (60, 10, 100, 30))
     assert not same_plate((0, 0, 400, 300), (190, 140, 210, 150)) and not same_plate(None, (0, 0, 1, 1))
 

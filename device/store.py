@@ -7,6 +7,8 @@
   sighting the server didn't accept, or that couldn't be uploaded within ``server_max_age_days``,
   is deleted too. Full photos (``scene.py``) follow the same rules in their own ``scenes`` table.
   Video is never stored.
+* Training photos (whole pictures, off by default, see ``training.py``) sit in ``training_photos``
+  until uploaded, then are deleted. They hold no plate or position.
 * Repeat reads (same plate within ``dedupe_window_s`` and ``dedupe_radius_m``) are dropped
   here, so the device doesn't upload what the backend would mark ``duplicate``.
 * Each row's id is a UUID used as the backend's ``client_report_id``, so a retried upload
@@ -68,6 +70,13 @@ CREATE TABLE IF NOT EXISTS scenes (          -- full photos (device/scene.py), k
     created_ts  REAL NOT NULL,
     server_id   TEXT,
     plate_box   TEXT
+);
+CREATE TABLE IF NOT EXISTS training_photos (
+    id          TEXT PRIMARY KEY,            -- random upload key, so a retry isn't stored twice
+    jpeg        BLOB NOT NULL,
+    state       TEXT NOT NULL,               -- for that state's rules; the server doesn't keep it
+    info        TEXT,                        -- JSON: light, picture settings, plates found (training.py)
+    created_ts  REAL NOT NULL                -- for the retention purge; never sent
 );
 """
 
@@ -240,6 +249,25 @@ class Store:
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT id FROM photos ORDER BY created_ts")]
 
+    # ------------------------------------------------------------------ training photos
+    def add_training_photo(self, jpeg: bytes, state: str, now: float, max_queued: int, info: str | None = None) -> None:
+        with self._lock:
+            self.db.execute("INSERT INTO training_photos(id, jpeg, state, created_ts, info) VALUES (?,?,?,?,?)",
+                            (str(uuid.uuid4()), sqlite3.Binary(jpeg), state, now, info))
+            self.db.execute("DELETE FROM training_photos WHERE id NOT IN"
+                            " (SELECT id FROM training_photos ORDER BY rowid DESC LIMIT ?)", (max_queued,))
+
+    def next_training_photo(self) -> dict | None:
+        """The oldest one waiting: {id, state, info, jpeg}. One at a time, as they are large."""
+        with self._lock:
+            r = self.db.execute("SELECT id, state, info, jpeg FROM training_photos ORDER BY rowid LIMIT 1").fetchone()
+        return None if r is None else {"id": r["id"], "state": r["state"], "info": r["info"], "jpeg": bytes(r["jpeg"])}
+
+    def training_photo_done(self, photo_id: str) -> None:
+        """Uploaded, or refused for good: delete it either way."""
+        with self._lock:
+            self.db.execute("DELETE FROM training_photos WHERE id=?", (photo_id,))
+
     # ------------------------------------------------------------------ retention
     def purge(self, now: float | None = None) -> int:
         """Delete sightings past retention (any status) and finished ones no longer needed for dedupe."""
@@ -256,6 +284,7 @@ class Store:
                 f"DELETE FROM {table} WHERE created_ts < ? OR (server_id IS NULL AND id NOT IN"
                 " (SELECT id FROM sightings WHERE status='pending'))",
                 (now - self.server_max_age_s,)).rowcount for table in ("photos", "scenes"))
+            p += self.db.execute("DELETE FROM training_photos WHERE created_ts < ?", (now - self.retention_s,)).rowcount
         if n or p:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return n
@@ -265,9 +294,10 @@ class Store:
         with self._lock:
             rows = self.db.execute("SELECT status, COUNT(*) n FROM sightings GROUP BY status").fetchall()
             oldest = self.db.execute("SELECT MIN(observed_at) FROM sightings").fetchone()[0]
-            photos, scenes = (self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("photos", "scenes"))
+            photos, scenes, training = (self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                                        for t in ("photos", "scenes", "training_photos"))
         return {**{r["status"]: r["n"] for r in rows}, "oldest": oldest, "photos_waiting": photos,
-                "scenes_waiting": scenes}
+                "scenes_waiting": scenes, "training_photos_waiting": training}
 
     def all(self) -> list[dict]:
         with self._lock:

@@ -1,5 +1,5 @@
 """Frame sources. Frames live in memory only; nothing here writes images to disk (the one
-vehicle crop per confirmed plate is made in ``consensus``/``photo``).
+photos of each confirmed plate are made in ``consensus``/``photo`` and ``scene``).
 
 Each source yields ``(t, frame, look)`` where ``t`` is seconds on the source's clock: wall
 (monotonic) time for live cameras, the video timeline for files, so a 10-minute clip
@@ -192,7 +192,8 @@ class PiCameraSource:
     """Raspberry Pi camera via Picamera2, configured for reading plates from a moving car.
 
     * Full-resolution sensor mode; the ISP crops to the ROI plus the photo headroom above it
-      (``ScalerCrop``) and outputs it at native resolution, so no pixels are lost. The full 12 MP picture is captured only if ``wants_whole_picture``.
+      (``ScalerCrop``), or the whole picture if ``wants_whole_picture``, and outputs it at native resolution, so no
+      pixels are lost.
     * With ``camera_rotation`` 180 (the enclosure's mounting) the matching sensor area is cropped and
       every frame is turned upright here, so detection, OCR, zoom and photos all see it the right way up.
     * Fast shutter (``shutter_us``, default 1/1000 s); ``GainController`` raises analogue gain in dim
