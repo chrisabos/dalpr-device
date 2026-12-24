@@ -1,0 +1,12 @@
+# On the PC you train on, not on the camera. With an NVIDIA card on Windows, install PyTorch first with the command
+# from https://pytorch.org/get-started/locally/ (plain "pip install torch" has no GPU support there).
+torch>=2.4
+onnx>=1.16
+fast-alpr[onnx]>=0.4
+opencv-python-headless>=4.9
+numpy>=1.26
+# The reader is a Keras model, trained here with PyTorch underneath. Loading it needs the last three.
+keras>=3.10,<4
+pydantic>=2.5.2,<3
+matplotlib
+scikit-learn

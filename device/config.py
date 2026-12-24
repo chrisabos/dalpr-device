@@ -73,6 +73,7 @@ class Config:
     device_id: str = ""
 
     # --- recognition ---
+    # Public models by name, or our own trained ones by file: "finder.onnx" (see trainer/README.md).
     detector_model: str = "yolo-v9-t-384-license-plate-end2end"
     ocr_model: str = "cct-xs-v2-global-model"
     ocr_large_model: bool = False       # larger OCR model: more accurate, several times slower per plate; downloaded on first use

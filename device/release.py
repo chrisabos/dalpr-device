@@ -30,8 +30,9 @@ SIGNER_ID = "alpr-release"              # the principal named in allowed_signers
 MANIFEST = "manifest.json"
 MANIFEST_SIG = "manifest.json.sig"
 
-# Never shipped: build output, caches, local state, big demo videos.
-EXCLUDE_DIRS = {".git", "__pycache__", ".venv", "venv", "dist", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+# Never shipped: build output, caches, local state, big demo videos, and the model training tools, which run on a PC.
+EXCLUDE_DIRS = {".git", "__pycache__", ".venv", "venv", "dist", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+                "trainer"}
 EXCLUDE_SUFFIXES = (".pyc", ".pyo", ".mp4", ".sqlite3", ".egg-info")
 EXCLUDE_FILES = {"api_key", "config.json", ".DS_Store"}
 

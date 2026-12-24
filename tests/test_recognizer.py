@@ -56,3 +56,14 @@ def test_padding_grows_the_box_but_stays_in_the_picture():
     assert padded((100, 50, 200, 100), 0.1, 1000, 1000) == (90, 45, 210, 105)
     assert padded((2, 1, 102, 51), 0.1, 105, 52) == (0, 0, 105, 52)
     assert padded((2, 1, 102, 51), 0.0, 105, 52) == (2, 1, 102, 51)
+
+
+def test_our_own_models_are_files():
+    from pathlib import Path
+
+    from device import recognizer
+
+    data = Path(recognizer.__file__).parent / "data"
+    assert recognizer.model_file("cct-xs-v2-global-model") is None
+    assert recognizer.model_file("finder.onnx") == data / "finder.onnx"
+    assert recognizer.model_file("/home/pi/finder.onnx") == Path("/home/pi/finder.onnx")

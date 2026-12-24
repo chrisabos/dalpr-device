@@ -10,3 +10,5 @@ enclosure/build/
 # What the backend writes when its code runs from here in tests.
 /training/
 /photos/
+# Photos with real plates, public photo sets and trained models (trainer/README.md).
+/trainer/work/
