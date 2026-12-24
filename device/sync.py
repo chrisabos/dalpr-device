@@ -15,8 +15,9 @@ until the device is re-registered.
 Photos go after the sightings, over HTTPS only (``PUT /v1/sightings/{id}/photo``): the BLE
 relay is too slow for images, so when only the phone relay is up they wait for WiFi/hotspot.
 Daily miles driven and hours online (``device/metrics.py``) go after those, the same way
-(``POST /v1/device/metrics``). Last, the counts per settings bundle are sent and the bundles to run come
-back (``POST /v1/device/tuning``, ``device/tuning.py``).
+(``POST /v1/device/metrics``). Then the counts per settings bundle are sent and the bundles to run come
+back (``POST /v1/device/tuning``, ``device/tuning.py``). Training photos (``device/training.py``), when
+turned on, go last.
 """
 from __future__ import annotations
 
@@ -42,6 +43,14 @@ class Unavailable(Exception):
 
 class AuthError(Exception):
     """API key rejected; needs re-registration."""
+
+
+class Refused(RuntimeError):
+    """The backend answered with a 4xx that a retry won't change."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(f"backend {code}: {message}")
+        self.code = code
 
 
 class Transport:
@@ -87,7 +96,7 @@ class HttpTransport(Transport):
                 raise AuthError(f"backend refused key ({e.code})") from e
             if e.code >= 500 or e.code == 429:
                 raise Unavailable(f"backend {e.code}") from e
-            raise RuntimeError(f"backend {e.code}: {e.read()[:300]!r}") from e
+            raise Refused(e.code, repr(e.read()[:300])) from e
         except (urllib.error.URLError, socket.timeout, ConnectionError, OSError) as e:
             raise Unavailable(str(e)) from e
 
@@ -110,6 +119,12 @@ class HttpTransport(Transport):
         """
         return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
                              headers={"X-Plate-Box": plate_box} if plate_box else None)
+
+    def upload_training_photo(self, photo_id: str, state: str, jpeg: bytes, info: str | None = None) -> dict:
+        """{"result": "stored" | "already_stored" | "not_kept", "reason"}. Raises like submit."""
+        return self._request("POST", "/v1/training/frames", raw=jpeg, content_type="image/jpeg",
+                             headers={"X-Upload-Key": photo_id, "X-Captured-In": state,
+                                      **({"X-Frame-Info": info} if info else {})}, timeout=60)
 
     def send_metrics(self, days: list[dict]) -> dict:
         """Per-day miles and online time (device/metrics.py). Raises like submit."""
@@ -206,7 +221,7 @@ class PhoneRelayTransport(Transport):
 
 class Syncer:
     def __init__(self, store: Store, transports: list[Transport], batch_size: int = 200, clock=None,
-                 photos_per_sync: int = 50, led=None, metrics=None, tuner=None):
+                 photos_per_sync: int = 50, led=None, metrics=None, training_per_sync: int = 20, tuner=None):
         self.store, self.transports, self.batch_size = store, transports, batch_size
         self.led = led  # status LED: flashes fast while data is going out (device/led.py)
         self.photos_per_sync = photos_per_sync
@@ -216,6 +231,8 @@ class Syncer:
         self._metrics_paused_until = 0.0
         self.tuner = tuner  # device/tuning.py: settings bundles
         self._tuning_next = 0.0
+        self.training_per_sync = training_per_sync
+        self._training_paused_until = 0.0
 
     def sync_once(self) -> dict:
         """Drain the queue through the first available path. Returns a summary."""
@@ -270,6 +287,7 @@ class Syncer:
                 self._upload_photos(t, summary)
                 self._send_metrics(t, summary)
                 self._tune(t, summary)
+                self._upload_training(t, summary)
                 return summary  # queue drained
         return summary
 
@@ -295,6 +313,40 @@ class Syncer:
                 continue
             self.store.photo_done(p["id"])
             summary["photos"] = summary.get("photos", 0) + 1
+
+    def _upload_training(self, t: Transport, summary: dict) -> None:
+        if not hasattr(t, "upload_training_photo") or self.auth_failed:
+            return
+        if time.monotonic() < self._training_paused_until:
+            return
+        for _ in range(self.training_per_sync):
+            p = self.store.next_training_photo()
+            if p is None:
+                return
+            self._busy()
+            try:
+                r = t.upload_training_photo(p["id"], p["state"], p["jpeg"], p["info"])
+            except Unavailable as e:
+                log.info("training photo upload paused: %s", e)
+                return
+            except AuthError as e:
+                log.error("auth failed: %s", e)
+                self.auth_failed = True
+                summary["error"] = "auth"
+                return
+            except Refused as e:
+                if e.code == 404:  # a server that doesn't take training photos yet: keep them, try again in an hour
+                    log.warning("server doesn't take training photos yet, retrying in an hour")
+                    self._training_paused_until = time.monotonic() + 3600
+                    return
+                r = {"result": "not_kept", "reason": str(e)}
+            self.store.training_photo_done(p["id"])
+            if r.get("result") == "not_kept":
+                log.warning("server didn't keep a training photo: %s", r.get("reason"))
+                summary["training_photos_dropped"] = summary.get("training_photos_dropped", 0) + 1
+                summary["training_photos_dropped_why"] = str(r.get("reason"))[:120]
+            else:
+                summary["training_photos"] = summary.get("training_photos", 0) + 1
 
     def _send_metrics(self, t: Transport, summary: dict) -> None:
         if self.metrics is None or not hasattr(t, "send_metrics") or self.auth_failed:

@@ -172,7 +172,8 @@ def cmd_sync(cfg, a):
         while not relay.connected and time.monotonic() < deadline:
             time.sleep(0.2)
     print(json.dumps(Syncer(_store(cfg), _transports(cfg, relay), cfg.batch_size,
-                            photos_per_sync=cfg.photos_per_sync).sync_once()))
+                            photos_per_sync=cfg.photos_per_sync,
+                            training_per_sync=cfg.training_photos_per_sync).sync_once()))
     if relay:
         relay.close()
 
@@ -264,6 +265,23 @@ def cmd_led_test(cfg, a):
     return 0
 
 
+def cmd_training_photos(cfg, a):
+    """Turn whole-picture training photos on or off (device/training.py), or say which it is."""
+    if a.state is None:
+        s = cfg.training_photo_every_s
+        print(f"training photos are on: one every {s:.0f} s while driving" if s > 0 else "training photos are off")
+        return 0
+    if not _check_home(cfg):
+        return 1
+    if a.state == "on" and a.every < 10:
+        print("--every must be at least 10 seconds")
+        return 1
+    p = cfg.set_saved(training_photo_every_s=float(a.every) if a.state == "on" else 0.0)
+    print(f"training photos {a.state}" + (f": one every {a.every:.0f} s while driving" if a.state == "on" else "")
+          + f" (saved in {p}).\nRestart the camera to use it: sudo systemctl restart alpr-device")
+    return 0
+
+
 def cmd_power_check(cfg, a):
     from .power import NullSense, open_sense
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
@@ -346,7 +364,8 @@ def cmd_run(cfg, a):
                       prepare=lambda s: not s.get("ocr_large_model") or recognizer.prepare_large())
         threading.Thread(target=tuner.prepare, daemon=True).start()  # bundles kept from last time
     syncer = None if a.no_sync else Syncer(store, _transports(cfg, relay), cfg.batch_size, clock, cfg.photos_per_sync,
-                                           led=led, metrics=metrics, tuner=tuner)
+                                           led=led, metrics=metrics, tuner=tuner,
+                                           training_per_sync=cfg.training_photos_per_sync)
     from .power import ParkWatch, open_sense
     sense = open_sense(cfg.power_sense, cfg.power_sense_pin, cfg.power_sense_on_level, cfg.home)
     park = ParkWatch(sense, cfg.park_grace_s)
@@ -372,8 +391,10 @@ def cmd_run(cfg, a):
     from .capture import cut, mean_luma
     from .optics import FocusPlanner, views
     from .sun import light
+    from .training import TrainingPhotos
+    training = TrainingPhotos(cfg, store, recognizer, clock=clock.now)
     planner, applied = FocusPlanner(cfg), {"o": None}
-    light_next = 0.0  # when to look again whether it is day or night
+    light_next, light_now = 0.0, None  # when to look again whether it is day or night, and which it is
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
     start_utc = datetime.now(timezone.utc)
@@ -399,11 +420,12 @@ def cmd_run(cfg, a):
                     logging.info("paired; uploads start with the next sync")
                     led.paired()
             fix = gps.latest()
+            if time.monotonic() >= light_next:
+                light_next, where = time.monotonic() + 30, agent.position()
+                light_now = where and light(datetime.fromtimestamp(clock.now(), timezone.utc), where.lat, where.lon)
             if tuner:
                 now = time.monotonic()
-                if now >= light_next:
-                    light_next, where = now + 30, agent.position()
-                    tuner.light = where and light(datetime.fromtimestamp(clock.now(), timezone.utc), where.lat, where.lon)
+                tuner.light = light_now
                 was = tuner.current
                 if tuner.tick(min(now - read_at, 5.0) if read_at else 0.0):
                     agent.start_over()          # still credited to the bundle it was read with
@@ -446,6 +468,11 @@ def cmd_run(cfg, a):
                     time.sleep(1)
                 continue
             drive.state_tick(agent.state_now())
+            # A whole picture now and then, if turned on.
+            g = getattr(source, "gain", None)
+            training.tick(picture, look, fix, agent.state_now(), light=light_now,
+                          gain=g.gain if g else None, shutter_us=g.shutter_us if g else None,
+                          focus_m=optics.distance_m if optics.lens_position is not None else None)
             if agent.gps_locked():
                 led.healthy()  # camera, GPS and geofence all OK: one short blink a minute
             else:
@@ -484,6 +511,7 @@ def cmd_run(cfg, a):
         agent.flush()  # cars still being voted on when the run ended
         if flog:
             flog.close()
+        training.wait()
         bg.stop()
         if tuner:
             _count_finds(tuner, agent, counted, tuner.current)
@@ -505,7 +533,7 @@ def cmd_run(cfg, a):
         print(json.dumps({"frames": c.frames, "confirmed": c.confirmed, "queued": c.queued,
                           "duplicate": c.duplicate, "skipped": c.skipped, "reads_cut_off": c.cut_off,
                           "faces_blurred": c.faces_blurred, "photos_no_face_check": c.photos_no_face_check,
-                          "queue": store.stats()}, indent=2))
+                          "training_photos": training.saved, "queue": store.stats()}, indent=2))
     if park_result == "car_on":
         return 0  # car back on before the upload finished: systemd restarts the service and reading resumes
     if parked and cfg.park_poweroff and not a.no_poweroff:
@@ -642,6 +670,9 @@ def main(argv=None):
     run.add_argument("--no-photos", action="store_true", help="don't keep plate photos (text sightings only)")
     run.add_argument("--field-log", help="CSV of per-frame read stats for field tests (no plate text)")
     run.add_argument("--no-poweroff", action="store_true", help="after a parked upload, exit instead of powering off")
+    tp = sub.add_parser("training-photos", help="turn whole-picture training photos on or off (off by default)")
+    tp.add_argument("state", nargs="?", choices=["on", "off"], help="leave out to see the current setting")
+    tp.add_argument("--every", type=float, default=60.0, help="seconds between photos (default 60)")
     pc = sub.add_parser("power-check", help="show when the device sees the car switch on and off (uploading after you park)")
     pc.add_argument("--seconds", type=float, default=120)
     gc = sub.add_parser("gps-check", help="test the GPS: wiring, satellites, fix, satellite time")
@@ -691,7 +722,7 @@ def main(argv=None):
     cfg = Config.load(a.config)
     return {"register": cmd_register, "run": cmd_run, "status": cmd_status, "sync": cmd_sync,
             "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check, "gps-noise": cmd_gps_noise,
-            "led-test": cmd_led_test, "focus-check": cmd_focus_check, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
+            "led-test": cmd_led_test, "focus-check": cmd_focus_check, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "training-photos": cmd_training_photos, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":
