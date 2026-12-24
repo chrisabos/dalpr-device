@@ -231,7 +231,8 @@ class Pictures:
                 pic, keep, skip = _crop(img, p.boxes, rng, self.size)
                 if keep or rng.random() < 0.5:
                     break
-            pic = _weather(pic, rng, rng.getrandbits(32))
+            if rng.random() < 0.6:   # the rest stay clean: with none, it got worse at plain, sharp photos
+                pic = _weather(pic, rng, rng.getrandbits(32))
             x = np.ascontiguousarray(pic[:, :, ::-1].transpose(2, 0, 1))
             out.append((x, np.array(keep, np.float32).reshape(-1, 4), np.array(skip, np.float32).reshape(-1, 4)))
         return out
@@ -322,7 +323,7 @@ def main() -> None:
     t.add_argument("--start", type=Path, help="start from this .onnx instead of today's finder")
     t.add_argument("--steps", type=int, default=3000)
     t.add_argument("--batch", type=int, default=32)
-    t.add_argument("--lr", type=float, default=2e-4)
+    t.add_argument("--lr", type=float, default=1e-4)
     t.add_argument("--own-share", type=float, default=0.7, help="share of training pictures from your own photos")
     t.add_argument("--device", help="cuda, mps or cpu (default: the fastest there is)")
     t.add_argument("--workers", type=int, default=4, help="processes that prepare pictures")
