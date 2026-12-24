@@ -101,11 +101,13 @@ class Config:
     # Where brightness is measured [x, y, w, h], as fractions of the upright frame: the road, not the sky.
     meter_area: list[float] = field(default_factory=lambda: [0.2, 0.3, 0.6, 0.45])
     shutter_us: int = 1000              # fixed 1/1000 s: sharp plates on parked cars at ~30 mph
-    max_gain: float = 16.0              # gain rises (up to this) instead of the shutter slowing down
+    night_shutter_us: int = 4000        # too dark even at max_gain: the shutter slows to this at most; 0 = never
+    max_gain: float = 16.0              # gain rises (up to this) before the shutter slows down
     target_luma: float = 110.0          # mean brightness the gain loop aims for (0-255)
     # Focus in dioptres (1 / meters) when focus_mode is "fixed". 0.11 (9 m) keeps everything from 5 to 50 m within
     # about one pixel of sharp on Camera Module 3. None for fixed-focus lenses.
     lens_position: float | None = 0.11
+    lens_offset: float = 0.0            # dioptres added for this camera's own lens; `dalpr focus-check --save` measures it
 
     # --- focus and zoom ---
     # "fixed": focus stays at lens_position and the views never zoom, so every frame is searched the same way.

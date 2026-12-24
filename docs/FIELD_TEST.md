@@ -87,11 +87,28 @@ whether the same car was confirmed twice without the log turning into a plate li
 | `fps` < 3 | CPU-bound | `"detector_model": "yolo-v9-t-256-license-plate-end2end"`, smaller `roi`, or the AI HAT+ |
 | Many valid reads, few confirmed | reads below `min_confidence` | lower `min_confidence` a little (more OCR errors get through) |
 | Wrong plates confirmed (one character off) | OCR slips, mostly on cars read in only one frame | `"ocr_large_model": true` (needs internet once to download; watch `fps`), or `"min_frames": 2` or `3` (plates seen only briefly are missed) |
+| Plates blurry in dry daylight, even parked | lens focuses somewhere else than it is told | [Check the focus](#check-the-focus) |
+| Night plates smeared sideways | shutter too slow for the speed | `"night_shutter_us": 2000` |
+| Night plates dark and grainy | too little light | `"night_shutter_us": 8000` (more motion blur); then the night upgrade in HARDWARE.md |
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
 
 Change one thing per drive, so you know what helped. While the server tunes the camera (`device/tuning.py`), it
 changes `shutter_us`, `target_luma`, `lens_position`, `min_confidence`, `vote_frames` and the OCR settings itself, so set
 `"server_tuning": false` before testing those by hand.
+
+### Check the focus
+
+The lens is told to focus at 9 m, but lenses differ a little. Park in dry daylight with the camera
+facing something detailed about 10 m (33 ft) away, such as a sign, bricks or a parked car, then:
+
+```bash
+sudo systemctl stop alpr-device
+dalpr focus-check --distance 10
+sudo systemctl start alpr-device
+```
+
+It moves the focus through its range, measures sharpness, and says whether the lens is off and by how
+much. No picture is kept. Add `--save` to correct for it from then on (`lens_offset` in `config.json`).
 
 ### Bigger detector
 

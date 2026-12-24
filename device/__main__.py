@@ -371,7 +371,9 @@ def cmd_run(cfg, a):
         flog = FieldLog(a.field_log)
     from .capture import cut, mean_luma
     from .optics import FocusPlanner, views
+    from .sun import light
     planner, applied = FocusPlanner(cfg), {"o": None}
+    light_next = 0.0  # when to look again whether it is day or night
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
     start_utc = datetime.now(timezone.utc)
@@ -399,6 +401,9 @@ def cmd_run(cfg, a):
             fix = gps.latest()
             if tuner:
                 now = time.monotonic()
+                if now >= light_next:
+                    light_next, where = now + 30, agent.position()
+                    tuner.light = where and light(datetime.fromtimestamp(clock.now(), timezone.utc), where.lat, where.lon)
                 was = tuner.current
                 if tuner.tick(min(now - read_at, 5.0) if read_at else 0.0):
                     agent.start_over()          # still credited to the bundle it was read with
@@ -588,6 +593,29 @@ def gps_noise_verdict(rows) -> str:
             "noise' in docs/HARDWARE.md.")
 
 
+def cmd_focus_check(cfg, a):
+    from .capture import PiCameraSource
+    from .focus import check, save_offset
+    try:
+        source = PiCameraSource(cfg)
+    except Exception as e:
+        print(f"cannot open the camera: {e} (stop the service first: sudo systemctl stop alpr-device)")
+        return 1
+    try:
+        if not source.has_focus:
+            print("this camera's focus is set by hand on the lens")
+            return 1
+        r = check(source, a.distance, show=print)
+    finally:
+        source.close()
+    print(r.text)
+    if a.save and r.offset is not None:
+        path = Path(a.config) if a.config else Path(cfg.home) / "config.json"
+        save_offset(path, r.offset)
+        print(f"saved lens_offset {r.offset} in {path}")
+    return 0 if r.offset is not None else 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m device")
     ap.add_argument("--config")
@@ -627,6 +655,9 @@ def main(argv=None):
                         "(stop the service first)")
     gn.add_argument("--seconds", type=float, default=60, help="length of each phase")
     gn.add_argument("--every", type=float, default=5, help="seconds between status lines")
+    fo = sub.add_parser("focus-check", help="does the lens focus where it is told to? Keeps no pictures")
+    fo.add_argument("--distance", type=float, default=10.0, help="metres to what the camera is pointed at")
+    fo.add_argument("--save", action="store_true", help="correct for this camera's lens from now on")
     lt = sub.add_parser("led-test", help="blink the status light to check its wiring")
     lt.add_argument("--colors", action="store_true", help="RGB LED: light red, green, blue and white in turn")
     lt.add_argument("--times", type=int, default=5)
@@ -660,7 +691,7 @@ def main(argv=None):
     cfg = Config.load(a.config)
     return {"register": cmd_register, "run": cmd_run, "status": cmd_status, "sync": cmd_sync,
             "purge": cmd_purge, "fieldreport": cmd_fieldreport, "gps-check": cmd_gps_check, "gps-noise": cmd_gps_noise,
-            "led-test": cmd_led_test, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
+            "led-test": cmd_led_test, "focus-check": cmd_focus_check, "setup-server": cmd_setup_server, "pair": cmd_pair, "power-check": cmd_power_check, "drives": cmd_drives, "update": lambda c, _a: __import__("device.updater", fromlist=["main"]).main([])}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":
