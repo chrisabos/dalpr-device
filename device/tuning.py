@@ -9,7 +9,8 @@ correctly. The camera's part:
   every bundle gets its share of each road, speed and light.
 * Run each bundle only in its own light: the server tests day and night apart, and ``sun.py`` says which it is.
   Around sunrise and sunset, or with no position, the camera runs its own settings and nothing is counted.
-* Count per bundle: plates the first scan found, how many of those were read, and time spent. Totals only.
+* Count per bundle: plates the first scan found, how many of those were read, how far the others got and how they looked
+  (``finds.py``), and time spent. Totals only.
   Each saved plate also carries its bundle's id, so staff reviews can be credited to it.
 
 For ``SETTLE_S`` after a switch nothing is counted, while the shutter, focus and brightness take effect.
@@ -122,23 +123,26 @@ class Tuner:
         log.info("settings bundle %s: %s", bundle_id, settings or "defaults")
         return True
 
-    def add(self, bundle_id: str | None, found: int, read: int) -> None:
-        """Plates newly found and newly read with a bundle. None: with no bundle, so not counted."""
+    def add(self, bundle_id: str | None, found: int, read: int, steps: dict | None = None) -> None:
+        """Plates newly found and newly read with a bundle, and how far finds got (``Finds.steps``).
+        None: with no bundle, so not counted."""
         with self._lock:
-            if bundle_id and (found or read):
+            if bundle_id and (found or read or steps):
                 c = self._count(bundle_id)
                 c["found"] += found
                 c["read"] += read
+                for k, n in (steps or {}).items():
+                    c["steps"][k] = c["steps"].get(k, 0) + n
 
     def _count(self, bundle_id: str) -> dict:
-        return self.counts.setdefault(bundle_id, {"found": 0, "read": 0, "seconds": 0.0})
+        return self.counts.setdefault(bundle_id, {"found": 0, "read": 0, "seconds": 0.0, "steps": {}})
 
     # ---------------------------------------------------------------- sync thread
     def report(self) -> dict:
         with self._lock:
             return {"run_id": self.run_id, "by_light": True, "unsupported": list(self.unsupported),
                     "counts": [{"bundle": k, "found": c["found"], "read": min(c["read"], c["found"]),
-                                "seconds": int(c["seconds"])} for k, c in self.counts.items()]}
+                                "seconds": int(c["seconds"]), "steps": dict(c["steps"])} for k, c in self.counts.items()]}
 
     def adopt(self, plan: dict) -> None:
         """Take the server's bundles. Any with a setting or value this version doesn't allow is refused, and one
@@ -187,7 +191,8 @@ class Tuner:
     def _load(self) -> None:
         try:
             d = json.loads(self.path.read_text())
-            counts = {str(k): {"found": int(c["found"]), "read": int(c["read"]), "seconds": float(c["seconds"])}
+            counts = {str(k): {"found": int(c["found"]), "read": int(c["read"]), "seconds": float(c["seconds"]),
+                               "steps": {str(s): int(n) for s, n in c.get("steps", {}).items()}}
                       for k, c in d["counts"].items()}
             bundles = [b for b in d["bundles"] if b.get("light") in LIGHTS and allowed(b["settings"])]
             run_id, rotate_s = str(d["run_id"]), float(d["rotate_s"])
