@@ -324,7 +324,8 @@ class Agent:
                     # Faces are blurred here, before the photo exists anywhere but in memory.
                     jpeg, faces = make_photo(c.photo, c.photo_plate, self.cfg.photo_max_width,
                                              self.cfg.photo_jpeg_quality,
-                                             picture.others_in_crop(c.plate, self.cfg.photo_context) if picture else ())
+                                             picture.others_in_crop(c.plate, self.cfg.photo_context) if picture else (),
+                                             self.cfg.photo_lossless)
                     plate_box = plate_box_header(c.photo_plate, c.photo)
                     if faces:
                         self.counters.faces_blurred += faces

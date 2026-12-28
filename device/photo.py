@@ -1,11 +1,13 @@
-"""Plate photos: one small JPEG per confirmed plate, so a buyer can check the read themselves.
+"""Plate photos: one small picture per confirmed plate, so a buyer can check the read themselves.
 
 * Only the vehicle around the plate is in it (``scene.py`` makes the full photo): the crop is the plate's box
   widened to about the width of a car's rear (``context`` x the plate width) with the plate in the
   lower part, so the photo shows the plate, the vehicle's colour and shape, and little else.
 * The crop is taken from the frame where the plate's OCR confidence was highest while the plate
   was in view (see ``consensus``), at native resolution, then shrunk to at most ``max_width``
-  pixels and JPEG-encoded at ``quality``. Typical size: 15-40 KB, fine over a phone hotspot.
+  pixels and saved without loss, as a PNG. Typical size: 60-400 KB, more the closer the car.
+  JPEG wiped out the characters of dark plates: people check reads on these photos, and the plate
+  reader is trained on them. (The camera itself reads plates from the raw picture, never from a photo.)
 * Faces are blurred before anything is kept: ``make_photo`` runs the face detector (``faces.py``)
   on the full-resolution crop, pixelates and blurs every face it finds, keeps the plate sharp, and
   only then shrinks and encodes. If the face check can't run, there is no photo (the text sighting
@@ -14,7 +16,7 @@
   shows the plate of the next.
 * No metadata: OpenCV writes no EXIF, so the file carries no time or GPS. Those stay in the
   sighting record and follow its rules.
-* The JPEG lives only in the device's SQLite queue (``store.photos``) until it is uploaded,
+* The photo lives only in the device's SQLite queue (``store.photos``) until it is uploaded,
   then it is deleted there.
 """
 from __future__ import annotations
@@ -94,9 +96,9 @@ def plate_box_header(plate_box, crop) -> str | None:
 
 
 def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70,
-               other_plates=()) -> tuple[bytes | None, int]:
+               other_plates=(), lossless: bool = False) -> tuple[bytes | None, int]:
     """Blur faces and ``other_plates`` in ``crop`` (keeping ``plate_box`` sharp), then encode.
-    Returns (jpeg, faces blurred).
+    Returns (jpeg, or png if ``lossless``; faces blurred).
 
     Raises ``faces.FaceCheckUnavailable`` if faces can't be checked: no photo is better than one
     that might show a face.
@@ -107,7 +109,7 @@ def make_photo(crop, plate_box=None, max_width: int = 640, quality: int = 70,
 
     img, n = blur_faces(crop.copy(), plate_box)
     obscure(img, other_plates, plate_box)
-    return encode_jpeg(img, max_width, quality), n
+    return (encode_png(img, max_width) if lossless else encode_jpeg(img, max_width, quality)), n
 
 
 def shrink(img, max_width: int):
@@ -118,6 +120,24 @@ def shrink(img, max_width: int):
     if w <= max_width:
         return img
     return cv2.resize(img, (max_width, max(1, round(h * max_width / w))), interpolation=cv2.INTER_AREA)
+
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def encode_png(img, max_width: int = 640) -> bytes | None:
+    import cv2
+
+    ok, buf = cv2.imencode(".png", shrink(img, max_width))
+    return buf.tobytes() if ok else None
+
+
+def as_jpeg(photo: bytes, quality: int = 90) -> bytes | None:
+    """A saved photo as a JPEG, for a server that takes nothing else."""
+    import cv2
+    import numpy as np
+
+    return encode_jpeg(cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR), 10_000, quality, 300_000)
 
 
 def encode_jpeg(img, max_width: int = 640, quality: int = 70, max_bytes: int | None = None) -> bytes | None:

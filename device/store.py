@@ -1,7 +1,7 @@
 """Local SQLite queue of confirmed sightings.
 
 * Sightings are text: plate, confidence, UTC time, lat/lon, state.
-* Photos (one small JPEG of the vehicle per sighting, see ``photo.py``) sit in their own
+* Photos (one small picture of the vehicle per sighting, see ``photo.py``) sit in their own
   ``photos`` table until uploaded, then are deleted. Only the newest photo of a plate is kept:
   queuing a new one drops any older one of the same plate that hasn't been sent. A photo whose
   sighting the server didn't accept, or that couldn't be uploaded within ``server_max_age_days``,
@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS ix_status_ts ON sightings(status, observed_ts);
 CREATE TABLE IF NOT EXISTS photos (
     id          TEXT PRIMARY KEY,            -- = sightings.id (client_report_id)
     plate       TEXT NOT NULL,
-    jpeg        BLOB NOT NULL,
+    jpeg        BLOB NOT NULL,               -- a PNG since 0.22.0 (photo.py)
     created_ts  REAL NOT NULL,               -- = observed_ts of the sighting
     server_id   TEXT,                        -- backend sighting id, once the sighting was accepted
     plate_box   TEXT                         -- where the plate is in the photo (photo.plate_box_header)
