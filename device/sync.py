@@ -113,13 +113,24 @@ class HttpTransport(Transport):
     def submit(self, sightings: list[dict]) -> list[dict]:
         return self._request("POST", "/v1/sightings", {"sightings": sightings})
 
-    def upload_photo(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
+    def upload_photo(self, server_id: str, photo: bytes, plate_box: str | None = None) -> dict:
         """``plate_box`` tells the server's own face check where the plate is, so it keeps it sharp.
 
         Raises Unavailable/AuthError like submit; RuntimeError for a refusal that won't change.
         """
-        return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=jpeg, content_type="image/jpeg",
-                             headers={"X-Plate-Box": plate_box} if plate_box else None)
+        def put(photo, kind):
+            return self._request("PUT", f"/v1/sightings/{server_id}/photo", raw=photo, content_type=kind,
+                                 headers={"X-Plate-Box": plate_box} if plate_box else None)
+        from .photo import PNG, as_jpeg
+
+        if not photo.startswith(PNG):  # queued before 0.22.0, or photo_lossless is off
+            return put(photo, "image/jpeg")
+        try:
+            return put(photo, "image/png")
+        except Refused as e:
+            if e.code != 415:
+                raise
+            return put(as_jpeg(photo), "image/jpeg")  # a server that doesn't take PNGs yet
 
     def upload_scene(self, server_id: str, jpeg: bytes, plate_box: str | None = None) -> dict:
         """The full photo of a sighting (device/scene.py). Raises like ``upload_photo``."""

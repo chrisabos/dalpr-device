@@ -232,3 +232,36 @@ def test_quality_drops_until_the_photo_fits():
     small = encode_jpeg(img, 600, 85, max_bytes=len(full) // 2)
     assert len(small) <= len(full) // 2
     assert encode_jpeg(img, 600, 85, max_bytes=100) is None
+
+
+def test_plate_photos_are_saved_without_loss(monkeypatch):
+    import cv2
+    monkeypatch.setattr(faces, "detect", lambda img: [])
+    dark = np.random.default_rng(3).integers(0, 40, (240, 400, 3), dtype=np.uint8)
+    assert Config().photo_lossless
+    png, _ = make_photo(dark, (150, 170, 250, 200), lossless=True)
+    assert (cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR) == dark).all()
+
+
+def test_png_goes_up_as_png_and_as_jpeg_to_a_server_that_only_takes_those():
+    import pytest
+    from device.photo import encode_png
+    from device.sync import HttpTransport, Refused
+    png = encode_png(np.zeros((60, 100, 3), np.uint8))
+    t, sent, refuse = HttpTransport("http://x", "k"), [], []
+
+    def request(method, path, raw, content_type, headers):
+        sent.append((content_type, raw, headers))
+        if content_type == "image/png" and refuse:
+            raise Refused(refuse[0], "no")
+        return {}
+    t._request = request
+    t.upload_photo("s1", png, "0,0,1,1")
+    assert sent == [("image/png", png, {"X-Plate-Box": "0,0,1,1"})]
+    refuse.append(415)
+    t.upload_photo("s1", png, "0,0,1,1")
+    kind, raw, headers = sent[-1]
+    assert kind == "image/jpeg" and raw[:3] == b"\xff\xd8\xff" and headers == {"X-Plate-Box": "0,0,1,1"}
+    refuse[0] = 409
+    with pytest.raises(Refused):
+        t.upload_photo("s1", png)

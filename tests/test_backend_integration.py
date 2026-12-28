@@ -177,7 +177,13 @@ def test_photo_reaches_the_buyer(client):
                       ).json()["purchase_id"]
     url = client.get(f"/v1/purchases/{pid}", headers=h).json()["photo_url"]
     img = client.get(url, headers=h)
-    assert img.status_code == 200 and img.content[:3] == b"\xff\xd8\xff"
+    assert img.status_code == 200
+    # Pixel for pixel what the camera saw, unless the server is from before it kept photos lossless.
+    if img.headers["content-type"] == "image/png":
+        import cv2
+        from device.photo import crop_vehicle
+        got = cv2.imdecode(np.frombuffer(img.content, np.uint8), cv2.IMREAD_COLOR)
+        assert (got == crop_vehicle(frame, (450, 400, 550, 440))).all()
 
 
 def test_photo_survives_a_lost_reply(client):

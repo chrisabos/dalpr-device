@@ -63,7 +63,7 @@ device/
   gps.py            gpsd + NMEA serial readers (GPIO UART or USB), simulated route, static, gps-check verdicts
   geofence.py       offline US state lookup + blocked states
   store.py          SQLite queue, dedupe, retention, latest photo per plate
-  photo.py          vehicle crop around the plate, face blur, small JPEG without EXIF
+  photo.py          vehicle crop around the plate, face blur, small lossless PNG without EXIF
   scene.py          full photo for police: every other plate and all faces blurred, on a background thread
   training.py       whole-picture training photos about once a minute (off by default)
   faces.py          on-device face detection (YuNet, data/) and irreversible blurring

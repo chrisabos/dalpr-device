@@ -128,9 +128,10 @@ class Config:
     server_tuning: bool = True
 
     # --- plate photos (see device/photo.py) ---
-    save_photos: bool = True            # keep one small JPEG of the vehicle per saved plate, for buyer review
+    save_photos: bool = True            # keep one small picture of the vehicle per saved plate, for buyer review
     photo_max_width: int = 640          # px; the crop is shrunk to this, never enlarged
-    photo_jpeg_quality: int = 70        # 15-40 KB per photo at 640 px
+    photo_lossless: bool = True         # PNG, 60-400 KB each; False = JPEG, 5-40 KB, which blurs dark plates
+    photo_jpeg_quality: int = 70        # only with photo_lossless off
     photo_context: float = 4.0          # crop width as a multiple of the plate's width (about a car's rear)
     photo_headroom: float = 0.1         # also capture this much of the picture's height above the roi, for photos only
     photos_per_sync: int = 50           # photo uploads per sync cycle, after the sightings themselves
