@@ -84,7 +84,7 @@ def _near(a: tuple | None, b: tuple | None) -> bool:
 
 
 class Consensus:
-    def __init__(self, min_frames: int = 1, min_confidence: float = 0.5, track_timeout_s: float = 2.0,
+    def __init__(self, min_frames: int = 1, min_confidence: float = 0.7, track_timeout_s: float = 2.0,
                  photos: bool = False, photo_context: float = 4.0, vote_frames: int = 1, vote_wait_s: float = 1.0):
         self.min_frames, self.min_conf, self.timeout = min_frames, min_confidence, track_timeout_s
         self.photos, self.photo_context = photos, photo_context

@@ -19,6 +19,14 @@ def test_camera_paired_with_an_older_version_gets_the_new_defaults(tmp_path):
     assert cfg.device_id == "d1"
 
 
+def test_camera_paired_with_0_11_gets_the_higher_confidence_bar(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text(full_dump(min_confidence=0.5))
+    assert Config.load(p).min_confidence == 0.7
+    p.write_text(json.dumps({"min_confidence": 0.5}))      # set by hand
+    assert Config.load(p).min_confidence == 0.5
+
+
 def test_changed_settings_are_kept(tmp_path):
     p = tmp_path / "config.json"
     p.write_text(full_dump(roi=[0.1, 0.25, 0.8, 0.55], camera_rotation=0))

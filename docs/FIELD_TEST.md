@@ -93,7 +93,7 @@ whether the same car was confirmed twice without the log turning into a plate li
 | `gain_max` = 16 in daylight | lens dirty or camera behind a tinted windshield strip | clean, re-aim below the tint band |
 
 Change one thing per drive, so you know what helped. While the server tunes the camera (`device/tuning.py`), it
-changes `shutter_us`, `target_luma`, `lens_position`, `min_confidence`, `vote_frames` and the OCR settings itself, so set
+changes `shutter_us`, `target_luma`, `lens_position`, `vote_frames` and the OCR settings itself, and sends `min_confidence` too, so set
 `"server_tuning": false` before testing those by hand.
 
 ### Check the focus

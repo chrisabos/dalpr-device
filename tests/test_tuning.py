@@ -33,7 +33,7 @@ def test_rotates_through_every_bundle_with_equal_time(tmp_path):
             order.append(t.active)
             want = next(b["settings"] for b in PLAN["bundles"] if b["id"] == t.active)
             assert cfg.shutter_us == want.get("shutter_us", 1000)       # and the last bundle's change is undone
-            assert cfg.min_confidence == want.get("min_confidence", 0.5)
+            assert cfg.min_confidence == want.get("min_confidence", 0.7)
             assert t.current is None                                    # nothing counts until it settles
     assert set(order[:3]) == set(order[3:6]) == {"best", "fast", "low"} and order[2] != order[3]
     secs = [c["seconds"] for c in t.counts.values()]
@@ -227,7 +227,7 @@ def test_the_camera_loop_credits_each_bundle(tmp_path, monkeypatch):
     main(["--config", str(cfg_path), "run", "--source", "0", "--sim-gps", "demo/route.csv"])
 
     d = json.loads((tmp_path / "tuning.json").read_text())["counts"]
-    assert set(d) == {"best", "fast", "low"} and set(shutters) == {500, 1000} and set(tuned) == {0.3, 0.5}
+    assert set(d) == {"best", "fast", "low"} and set(shutters) == {500, 1000} and set(tuned) == {0.3, 0.7}
     found, read = sum(c["found"] for c in d.values()), sum(c["read"] for c in d.values())
     assert 34 <= found <= 44 and 0.35 <= read / found <= 0.65     # every other car could be read
     steps = {}
@@ -250,8 +250,11 @@ def test_every_setting_the_server_tries_is_allowed():
     if not f.exists():
         pytest.skip("dalpr-backend not found next to dalpr-device")
     ns: dict = {}
-    for block in re.findall(r"^SPACES? ?(?::[^=]*)?= \{.*?^\}", f.read_text(), re.S | re.M):
+    for block in re.findall(r"^SPACES? ?(?::[^=]*)?= \{.*?^\}|^FIXED = \{.*?\}$", f.read_text(), re.S | re.M):
         exec(block, ns)
+    for name, value in ns.get("FIXED", {}).items():     # sent with every bundle
+        assert value == getattr(Config(), name) and allowed({name: value}), name
+    assert "FIXED" in ns
     for name, (values, default) in {**ns["SPACE"], **ns["SPACES"]["night"]}.items():
         assert default == getattr(Config(), name, default) and default in values, name
         assert all(allowed({name: v}) for v in values), name
