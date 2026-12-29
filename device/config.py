@@ -42,7 +42,7 @@ DEFAULT_BLOCKED_STATES = ["ME", "NH", "AR"]
 
 # Before 0.13.0, pairing saved every setting to config.json, defaults included, so a camera kept the
 # defaults of the version it was paired with after an update. In such a file, a value equal to one of
-# these former defaults is taken as "never changed" and today's default is used.
+# these former defaults (a tuple where there were several) is taken as "never changed" and today's default is used.
 FORMER_DEFAULTS = {
     "roi": [0.2, 0.3, 0.6, 0.45],       # until 0.13.0
     "zoom_anchor": [0.5, 0.4],          # until 0.13.0
@@ -50,7 +50,7 @@ FORMER_DEFAULTS = {
     "focus_mode": "speed",              # until 0.15.0
     "lens_position": 0.15,              # until 0.15.0
     "min_frames": 3,                    # until 0.11.0
-    "min_confidence": 0.80,             # until 0.11.0
+    "min_confidence": (0.80, 0.50),     # until 0.11.0, until 0.23.0
 }
 # Nobody writes all of these by hand; a file that has them was written by the old ``save``.
 _FULL_DUMP_KEYS = {"ocr_model", "track_timeout_s", "server_max_age_days", "dedupe_radius_m", "ble_relay_port"}
@@ -59,7 +59,7 @@ _FULL_DUMP_KEYS = {"ocr_model", "track_timeout_s", "server_max_age_days", "dedup
 def _drop_former_defaults(data: dict) -> dict:
     if not _FULL_DUMP_KEYS <= data.keys():
         return data  # written by hand, or by today's ``save``: every value in it is on purpose
-    stale = [k for k, v in FORMER_DEFAULTS.items() if k in data and data[k] == v]
+    stale = [k for k, v in FORMER_DEFAULTS.items() if k in data and data[k] in (v if isinstance(v, tuple) else (v,))]
     if stale:
         logging.getLogger("alpr.config").info("using the current defaults for %s, not the older ones in config.json",
                                               ", ".join(stale))
@@ -82,7 +82,7 @@ class Config:
     detector_conf: float = 0.4
     process_fps: float = 0.0            # cap on frames/s run through the model; 0 = as fast as the CPU allows
     min_frames: int = 1                 # agreeing reads needed to confirm a plate (1 = a single frame; 2-3 = fewer OCR errors)
-    min_confidence: float = 0.50        # mean OCR confidence of the agreeing reads
+    min_confidence: float = 0.70        # mean OCR confidence of the agreeing reads
     vote_frames: int = 3                # wait for this many reads of a car and save the winning text; 1 = save the first read
     vote_wait_s: float = 1.0            # ... but never longer than this after its first read, so one-frame plates still count
     track_timeout_s: float = 2.0        # a plate unseen this long is finalised

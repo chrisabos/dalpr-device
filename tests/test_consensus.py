@@ -51,7 +51,7 @@ def test_normalize_matches_backend():
 
 def test_default_confirms_on_one_frame_once_per_pass():
     c = Consensus()
-    assert c.min_frames == 1 and c.min_conf == 0.5
+    assert c.min_frames == 1 and c.min_conf == 0.7
     out = c.update([r("ABC123")], 0.0)
     assert [x.plate for x in out] == ["ABC123"] and out[0].frames == 1
     assert c.update([r("ABC123")], 0.2) == []  # same pass, no second emit
@@ -59,14 +59,14 @@ def test_default_confirms_on_one_frame_once_per_pass():
 
 def test_default_single_frame_still_needs_confidence():
     c = Consensus()
-    assert c.update([r("ABC123", 0.3)], 0.0) == []
+    assert c.update([r("ABC123", 0.6)], 0.0) == []
     # a later, better frame in the same pass confirms (mean of all reads in the pass)
-    assert c.update([r("ABC123", 0.95)], 0.2)[0].frames == 2  # mean 0.625
+    assert c.update([r("ABC123", 0.95)], 0.2)[0].frames == 2  # mean 0.775
 
 
 def test_config_default_is_one_frame():
     from device.config import Config
-    assert Config().min_frames == 1 and Config().min_confidence == 0.5
+    assert Config().min_frames == 1 and Config().min_confidence == 0.7
 
 
 # --- voting across the frames of one car ---
@@ -122,7 +122,7 @@ def test_different_or_distant_plates_do_not_share_a_vote():
 
 def test_later_frames_can_overturn_a_confirmed_text():
     c = Consensus()  # vote_frames=1: confirms at once
-    assert [x.plate for x in c.update([at("ABC1Z34", 0.6)], 0.0)] == ["ABC1Z34"]
+    assert [x.plate for x in c.update([at("ABC1Z34", 0.75)], 0.0)] == ["ABC1Z34"]
     assert [x.plate for x in c.update([at("ABC1234", 0.9)], 0.2)] == ["ABC1234"]
 
 
