@@ -155,7 +155,7 @@ The box grows or shrinks so there's a 4 mm air gap (`cooler_gap`) between the to
 
 Camera upgrades also come in Pi 4 versions: `stl/pi4_m12/` (Arducam M12) and `stl/pi4_hq/` (HQ Camera). They are the same as `m12` and `hq` below but with the Pi 4 ports and a 40 mm-inside box with no AI HAT+ (the AI HAT+ only works on a Pi 5).
 
-## 4G dongle inside (mockup, `pi4_lte`)
+## 4G inside (mockups, `pi4_lte` and `pi4_hatb`)
 
 ![4G mockup](renders/pi4_lte_xray.png)
 
@@ -175,6 +175,14 @@ A fit study of the Pi 4 case with the Waveshare SIM7600G-H USB dongle, a stick-o
 | Antenna 96 x 21 x 0.2 mm | Taoglas datasheet |
 
 Measure those and set `lte_usb_room`, `lte_sma_room`, `lte_usb`, `lte_sma` and `cooler_h` before printing. Build it with `python3 enclosure.py --only pi4_lte`; the STEP file includes the parts inside, and the fit check also reports the 4G antenna's distance to metal.
+
+### Smaller: Waveshare 4G HAT (B) under the Pi (`pi4_hatb`)
+
+![4G HAT (B) mockup](renders/pi4_hatb_xray.png)
+
+The same modem and antennas, with the 65 x 32 mm Waveshare SIM7600G-H 4G HAT (B) in place of the dongle. The box is **113 x 77 x 62 mm**. The HAT lies on floor posts under the Pi and connects by USB only, so the GPS and status LED keep their header pins. All its antenna sockets are on the board, so no SMA adapter is needed.
+
+Also not ready to print: the heights of its parts (`hatb_below`, `hatb_above`) are estimated from photos, and the angled USB plugs are assumed. The 4G antenna sets the height, because it needs 10 mm between it and the camera above. The angled USB plug at the Pi sets the length.
 
 ## Camera upgrades
 
