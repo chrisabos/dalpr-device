@@ -5,6 +5,9 @@ uploads them to your contributor account. It follows the reference build: a **Ra
 the **Camera Module 3**, a **NEO-6M GPS module** inside the case, and power from the car's 12 V
 socket. Pi 5 differences are noted where they matter.
 
+**Apply before you buy parts.** We add drivers a few at a time, and only an approved driver can pair a camera:
+apply at [dalpr.com/drive](https://dalpr.com/drive/) and wait for our answer.
+
 **Time:** about 6 hours of 3D printing, plus an afternoon of assembly and setup.
 **Skills:** basic soldering (four wires). No terminal needed: you set the camera up from your phone.
 **Cost:** about $200-240 in parts; see [PARTS.md](PARTS.md). Part numbers like **P4** below refer to it.
@@ -320,7 +323,7 @@ backup battery keeps it under a minute. The module's own LED blinks once a secon
 If it says "no data from the module", the TX and RX wires are swapped or one is loose.
 ### Pair and start the service
 
-Create a driver account in the driver portal, then pair from the terminal. The camera prints a code;
+Sign in to the driver portal (your approval came with a link to set up the account), then pair from the terminal. The camera prints a code;
 type it in the portal under **Cameras > Pairing from the command line**:
 
 ```bash
