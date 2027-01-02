@@ -202,6 +202,45 @@ P = dict(
 )
 
 
+# 4G modem bay (modem="dongle"): a lower deck under the Pi for the Waveshare SIM7600G-H USB dongle,
+# and a flexible 4G antenna stuck inside the front wall below the camera. The Pi moves onto a printed
+# tray that screws to four floor posts.
+P.update(
+    modem=None,                  # None | "dongle" | "hat_b" | "hat"
+    lte_body=(89.2, 45.26, 14.62),   # dongle case: length, width, height (Waveshare drawing)
+    lte_usb=(15.0, 12.0, 4.5),   # its USB-A plug (length scaled from a product photo, +margin)
+    lte_sma=(7.0, 6.35),         # its SMA jack: length, diameter (scaled from a product photo)
+    lte_xy=(20.0, 7.5),          # dongle case's rear-left corner (room on the left for the SMA adapter)
+    lte_usb_room=25.0,           # dongle case -> end of a right-angle USB-A socket on its plug (assumed)
+    lte_sma_room=18.0,           # dongle case -> end of the SMA adapter (assumed)
+    lte_foot=0.6,                # foam under the dongle
+    lte_rail=(1.6, 5.0, 0.5),    # locating rails on the floor: thickness, height, clearance
+    lte_ant=(96.0, 21.0, 0.3),   # Taoglas FXUB63 flex antenna (0.2 mm + adhesive)
+    lte_ant_z=0.5,               # antenna's lower edge above the floor
+    lte_ant_gap=10.0,            # its datasheet: at least 10 mm from metal, 20 mm is better
+    # modem="hat_b": Waveshare SIM7600G-H 4G HAT (B), lying under the Pi and wired by USB only
+    hatb=(65.0, 32.0, 1.6),      # board (Waveshare drawing); holes 3.5/4.5 mm in from the edges
+    hatb_xy=(24.0, 13.0),        # its rear-left corner
+    hatb_below=8.5, hatb_above=4.7,  # parts under / over the board (estimated from photos: measure!)
+    hatb_lift=9.0,               # floor posts under the board
+    hatb_clear=2.2,              # its tallest part -> underside of the Pi's board
+    # modem="hat": full-size Waveshare SIM7600NA-H 4G HAT (65 x 56 mm) plugged onto the Pi's header,
+    # its USB socket wired to a Pi USB port; the 4G antenna is stuck under the lid, along the rear edge.
+    # Plan positions are read off Waveshare's dimension drawing; heights are estimates: measure!
+    hat4_gap=11.0,               # Pi board top -> underside of the HAT (8.5 mm socket + header base)
+    hat4_modem_h=3.2,            # modem can above the HAT
+    hat4_cap_h=7.7,              # round capacitor above the HAT
+    hat4_pins_h=8.5,             # yellow side header and its jumper caps above the HAT
+    hat4_plug=9.0,               # right-angle micro USB plug: how far it sticks out behind the HAT
+    hat4_lid_screw_y=38.0,       # right side lid screw: 10 mm from the antenna (none in the rear corners)
+    tongue=(14.0, 1.5, 6.0),     # lid tongues that hook into the rear wall instead: width, reach, drop
+    tray_t=2.4,                  # Pi tray thickness
+    tray_gap=1.0,                # dongle top -> tray
+    tray_post_d=7.0,
+    tray_posts=((20.0, 3.5), (112.0, 3.5), (20.0, 59.0), (112.0, 59.0)),
+)
+
+
 # Each variant = parameter overrides on top of P.
 VARIANTS = {
     # Camera Module 3 / Module 3 NoIR, Pi 5 + Active Cooler (print this now)
@@ -229,6 +268,12 @@ VARIANTS = {
 # inner_h=40 without the HAT stand-in.
 PI4 = dict(board="pi4", usb_a_y=29.0)
 VARIANTS["pi4"] = dict(PI4)
+# Pi 4 + 4G dongle and both antennas inside (mockup: check the parts marked "assumed" before printing)
+VARIANTS["pi4_lte"] = dict(PI4, modem="dongle", clear_right=47.0, cam_z0=31.5, inner_h=56.5)
+VARIANTS["pi4_hatb"] = dict(PI4, modem="hat_b", clear_right=20.0, cam_z0=31.5, inner_h=56.5)
+# Pi 4 without a fan + full-size 4G HAT (SIM7600NA-H) on the header, both antennas under the lid
+VARIANTS["pi4_4ghat"] = dict(PI4, modem="hat", cooler_h=0.0, clear_right=24.0, clear_rear=11.0, inner_h=36.0,
+                             gps_right=8.8, led_xz=(101.0, 12.0))
 VARIANTS["pi4_m12"] = dict(VARIANTS["m12"], **PI4, hat=False, inner_h=40.0)
 VARIANTS["pi4_hq"] = dict(VARIANTS["hq"], **PI4, hat=False, inner_h=40.0)
 
@@ -307,10 +352,17 @@ class G:
         self.iy = p["clear_rear"] + p["pi_w"] + p["front_zone"]
         self.ih = ih or (p["inner_h_hat"] if hat else p["inner_h"])
         self.pi4 = p["board"] == "pi4"
-        if self.pi4:
+        self.lte = p["modem"] == "dongle"
+        # floor -> top of the Pi tray (0 = no modem bay, the Pi stands on the floor)
+        self.bay = (p["lte_foot"] + p["lte_body"][2] + p["tray_gap"] + p["tray_t"]) if self.lte else 0.0
+        self.hatb = p["modem"] == "hat_b"
+        if self.hatb:   # taller floor posts instead of a tray
+            self.bay = p["hatb_lift"] + p["hatb"][2] + p["hatb_above"] + p["hatb_clear"] - p["pi_standoff_h"]
+        self.hat4 = p["modem"] == "hat"
+        if self.pi4 and p["cooler_h"] > 0:
             # fan stack + air gap must fit under the nut boss in the middle of the lid
             nut_drop = p["nut_h"] - p["lid_t"] + p["nut_ceiling"]
-            need = p["pi_standoff_h"] + p["pi_t"] + p["cooler_h"] + p["cooler_gap"] + nut_drop
+            need = self.bay + p["pi_standoff_h"] + p["pi_t"] + p["cooler_h"] + p["cooler_gap"] + nut_drop
             self.ih = max(self.ih, math.ceil(need * 2) / 2)
         self.w = p["wall"]
         self.ox, self.oy = self.ix + 2 * self.w, self.iy + 2 * self.w
@@ -318,7 +370,7 @@ class G:
         self.ztop = p["floor_t"] + self.ih          # top rim of the tub = lid underside
         self.pi_x0 = p["clear_left"]
         self.pi_y0 = p["clear_rear"]
-        self.pcb_z = self.ftop + p["pi_standoff_h"]
+        self.pcb_z = self.ftop + self.bay + p["pi_standoff_h"]
         self.pcb_top = self.pcb_z + p["pi_t"]
         bw, bh = p["cam_board"]
         self.cam_x0 = self.ix / 2 - p["cam_lens_at"][0]
@@ -335,6 +387,21 @@ class G:
             (br, self.iy - br),
             (self.ix - br, self.iy - br),
         ]
+        # HAT on the header: underside / top of its board, and the top of its tallest part
+        self.hat4_z = self.pcb_top + p["hat4_gap"]
+        self.hat4_top = self.hat4_z + 1.6
+        if self.hat4:    # 4G antenna under the lid, lte_ant_gap above the HAT's tallest part below it
+            need = self.hat4_top + p["hat4_pins_h"] + p["lte_ant_gap"] + p["lte_ant"][2] - self.ftop
+            if self.ih < need:
+                self.ih = math.ceil(need * 2) / 2
+                self.ztop = self.ftop + self.ih
+            # no screw on the left: its column would stop the HAT going straight down onto the header
+            self.lid_bosses[:2] = [(self.ix - br, p["hat4_lid_screw_y"])]
+            self.ant4_y0 = p["fit"] + p["lip_t"] + 0.5
+            self.ant4_y1 = self.ant4_y0 + p["lte_ant"][1]
+            self.tongues = (self.ix * 0.25, self.ix * 0.75)
+        elif p["modem"]:   # wider box: the rear-right corner is free
+            self.lid_bosses[1] = (self.ix - br, br)
         self.gps_pod = p["gps"] == "pod"
         self.gps_in = p["gps"] == "inside"
         if self.gps_in:
@@ -436,8 +503,22 @@ def make_tub(g):
 
     adds = []
     # Pi standoffs
-    for hx, hy in p["pi_holes"]:
-        adds.append(cyl(g.pi_x0 + hx, g.pi_y0 + hy, g.ftop - 0.1, p["pi_standoff_d"], p["pi_standoff_h"] + 0.1))
+    for hx, hy in (() if g.lte else p["pi_holes"]):
+        adds.append(cyl(g.pi_x0 + hx, g.pi_y0 + hy, g.ftop - 0.1, p["pi_standoff_d"], g.bay + p["pi_standoff_h"] + 0.1))
+    if g.hatb:
+        (bx, by), (bl, bw, _) = p["hatb_xy"], p["hatb"]
+        for hx, hy in ((3.5, 4.5), (bl - 3.5, 4.5), (3.5, bw - 4.5), (bl - 3.5, bw - 4.5)):
+            adds.append(cyl(bx + hx, by + hy, g.ftop - 0.1, 5.5, p["hatb_lift"] + 0.1))
+    if g.lte:
+        for tx, ty in p["tray_posts"]:
+            adds.append(cyl(tx, ty, g.ftop - 0.1, p["tray_post_d"], g.bay - p["tray_t"] + 0.1))
+        (bx, by), (bl, bw, _), (rt, rh, rc) = p["lte_xy"], p["lte_body"], p["lte_rail"]
+        for x0 in (bx + 12, bx + bl - 27):          # along both long sides
+            for y0 in (by - rc - rt, by + bw + rc):
+                adds.append(box(x0, y0, g.ftop - 0.1, 15, rt, rh + 0.1))
+        for x0 in (bx - rc - rt, bx + bl + rc):     # end stops, either side of the SMA jack and USB plug
+            for y0 in (by + 8, by + bw - 14):
+                adds.append(box(x0, y0, g.ftop - 0.1, rt, 6, rh + 0.1))
     # lid screw bosses: column + 45 deg cone underneath (prints without support)
     br, bh = p["lid_boss_r"], p["lid_boss_h"]
     for bx, by in g.lid_bosses:
@@ -461,8 +542,12 @@ def make_tub(g):
 
     cuts = []
     # standoff pilot holes
-    for hx, hy in p["pi_holes"]:
-        cuts.append(cyl(g.pi_x0 + hx, g.pi_y0 + hy, 1.0, p["pi_screw_pilot"], 20))
+    for hx, hy in (() if g.lte else p["pi_holes"]):
+        cuts.append(cyl(g.pi_x0 + hx, g.pi_y0 + hy, 1.0 + g.bay, p["pi_screw_pilot"], 20))
+    if g.hatb:
+        (bx, by), (bl, bw, _) = p["hatb_xy"], p["hatb"]
+        for hx, hy in ((3.5, 4.5), (bl - 3.5, 4.5), (3.5, bw - 4.5), (bl - 3.5, bw - 4.5)):
+            cuts.append(cyl(bx + hx, by + hy, g.ftop + 1, p["pi_screw_pilot"], 20))
     # lid pilot holes
     for bx, by in g.lid_bosses:
         cuts.append(cyl(bx, by, g.ztop - 10, p["lid_pilot"], 11))
@@ -489,6 +574,10 @@ def make_tub(g):
     if usb_gps:
         aw, ah = p["usb_a_cut"]
         cuts.append(slot_yz(g.ix - 1, usba_y, g.pcb_top + 3.6, aw, ah, w + 2, r=2.0))
+    if g.hat4:   # rear wall: pockets for the lid's tongues (not through the wall)
+        tw, tr, td = p["tongue"]
+        for xc in g.tongues:
+            cuts.append(box(xc - tw / 2 - 0.5, -p["fit"] - tr + 0.1, g.ztop - td - 0.3, tw + 1, tr + 1, 3.7))
     # left wall: microSD (card is under the PCB)
     sw, sh = p["sd_cut"]
     cuts.append(slot_yz(-w - 1, g.pi_y0 + p["sd_y"], g.pcb_z - sh / 2 + 0.6, sw, sh, w + 2, r=1.5))
@@ -496,9 +585,11 @@ def make_tub(g):
     # under the card's end. Rises from the bottom face into the slot (prints without support).
     nr, nc = p["sd_notch"]
     if nr > 0:
-        cuts.append(cyl(-w - nc, g.pi_y0 + p["sd_y"], -1, 2 * nr, g.pcb_z - 1.0 + 1))
+        cuts.append(cyl(-w - nc, g.pi_y0 + p["sd_y"], -1, 2 * nr, g.pcb_z - 1.0 + 1)
+                    if not g.bay else
+                    cyl(-w - nc, g.pi_y0 + p["sd_y"], g.pcb_z - 15, 2 * nr, 14))
     # Pi 4: the 3.5 mm jack barrel pokes past the rear edge of the PCB -> round relief
-    if g.pi4:
+    if g.pi4 and not g.hat4:
         cuts.append(cyl(g.pi_x0 + p["audio_x"], -w - 1, g.pcb_top + 3.0, p["audio_cut"], w + 2, axis=(0, 1, 0)))
     # zip-tie slots through the lugs (vertical)
     cuts.append(box(usbc_x - 2.25, -w - 3.6, -1, 4.5, 2.0, 8))
@@ -507,14 +598,31 @@ def make_tub(g):
 
     # vents -----------------------------------------------------------------
     s = p["slot_w"]
-    # floor: rows of slots under the Pi (cool air in from below)
-    for xc in [g.pi_x0 + x for x in (14, 19, 24, 29, 34, 39, 44, 49, 54)]:
-        cuts.append(slot_xy(xc, g.pi_y0 + 28, -1, s, 34, g.ftop + 2))
-    for xc in (g.pi_x0 + 71, g.pi_x0 + 76, g.pi_x0 + 81):
-        cuts.append(slot_xy(xc, g.pi_y0 + 38, -1, s, 22, g.ftop + 2))
-    # floor: front zone, either side of the camera
-    for xc in (10, 15, 20, g.ix - 20, g.ix - 15, g.ix - 10):
-        cuts.append(slot_xy(xc, g.iy - 7.5, -1, s, 8, g.ftop + 2))
+    if g.lte:
+        for tx, ty in p["tray_posts"]:
+            cuts.append(cyl(tx, ty, g.ftop + g.bay - p["tray_t"] - 9, p["pi_screw_pilot"], 10))
+        for k in range(14):        # floor, under the dongle
+            cuts.append(slot_xy(28 + 5.7 * k, p["lte_xy"][1] + p["lte_body"][1] / 2, -1, s, 30, g.ftop + 2))
+        for yc in (12, 18, 24, 30, 36, 42, 48):     # right wall, lower deck
+            cuts.append(slot_yz(g.ix - 1, yc, g.ftop + 10, s, 12, w + 2))
+        for yc in (10, 48, 54):                      # left wall, lower deck (clear of the microSD notch)
+            cuts.append(slot_yz(-w - 1, yc, g.ftop + 10, s, 12, w + 2))
+    elif g.hatb:
+        for k in range(10):        # floor, between the HAT's posts
+            cuts.append(slot_xy(33 + 5 * k, 29, -1, s, 26, g.ftop + 2))
+        for yc in (12, 18, 24, 30, 36, 42, 48):
+            cuts.append(slot_yz(g.ix - 1, yc, g.ftop + 10, s, 12, w + 2))
+        for yc in (10, 48, 54):
+            cuts.append(slot_yz(-w - 1, yc, g.ftop + 10, s, 12, w + 2))
+    else:
+        # floor: rows of slots under the Pi (cool air in from below)
+        for xc in [g.pi_x0 + x for x in (14, 19, 24, 29, 34, 39, 44, 49, 54)]:
+            cuts.append(slot_xy(xc, g.pi_y0 + 28, -1, s, 34, g.ftop + 2))
+        for xc in (g.pi_x0 + 71, g.pi_x0 + 76, g.pi_x0 + 81):
+            cuts.append(slot_xy(xc, g.pi_y0 + 38, -1, s, 22, g.ftop + 2))
+        # floor: front zone, either side of the camera
+        for xc in (10, 15, 20, g.ix - 20, g.ix - 15, g.ix - 10):
+            cuts.append(slot_xy(xc, g.iy - 7.5, -1, s, 8, g.ftop + 2))
     # left wall: upper slots (hot air out), clear of the microSD slot
     vz0, vz1 = g.pcb_top + 4, g.ztop - 4
     if vz1 - vz0 > 6:
@@ -527,8 +635,29 @@ def make_tub(g):
     if g.ztop - 4 - (g.pcb_top + 17) > 5:
         z0 = g.pcb_top + 17
         for yc in [g.pi_y0 + y for y in (6, 12, 18, 24, 30, 36, 42, 48)]:
+            if g.hat4 and abs(yc - g.lid_bosses[0][1]) < 5.5:
+                continue
             cuts.append(slot_yz(g.ix - 1, yc, (z0 + g.ztop - 4) / 2, s, g.ztop - 4 - z0, w + 2))
     return cut(tub, *cuts)
+
+
+def make_tray(g):
+    """Deck between the 4G dongle and the Pi: carries the Pi's four standoffs, screws to the floor posts."""
+    p = P
+    zt = g.ftop + g.bay
+    z0, t = zt - p["tray_t"], p["tray_t"]
+    x1, y1 = p["tray_posts"][1][0] + 5.0, p["tray_posts"][2][1] + 4.5
+    tray = rbox(0.5, 0.5, z0, x1 - 0.5, y1 - 0.5, t, 2.0)
+    adds = [cyl(g.pi_x0 + hx, g.pi_y0 + hy, zt - 0.1, p["pi_standoff_d"], p["pi_standoff_h"] + 0.1)
+            for hx, hy in p["pi_holes"]]
+    tray = fuse(tray, *adds)
+    cuts = [cyl(g.pi_x0 + hx, g.pi_y0 + hy, z0 - 1, p["pi_screw_pilot"], 20) for hx, hy in p["pi_holes"]]
+    cuts += [cyl(tx, ty, z0 - 1, 2.9, t + 2) for tx, ty in p["tray_posts"]]
+    br = p["lid_boss_r"]
+    cuts.append(box(-1, -1, z0 - 1, 2 * br + 2, 2 * br + 2, t + 2))           # passes the rear-left screw column
+    cuts.append(rbox(g.pi_x0 + p["pi_l"] + 3, 9, z0 - 1, 40, 47, t + 2, 3))   # opening for the USB cable
+    cuts += [slot_xy(g.pi_x0 + x, g.pi_y0 + 28, z0 - 1, p["slot_w"], 34, t + 2) for x in range(14, 80, 5)]
+    return cut(tray, *cuts)
 
 
 # ----------------------------------------------------------------------------
@@ -567,6 +696,13 @@ def make_lid(g):
             extra.append(ring.cut(box(x0, y0, z - ph - 1, x1 - x0, y1 - y0, ph + 2)))
         for (ex, ey), zb in [(e, g.gps_brd_z) for e in g.gps_brd_ears] + [(e, g.gps_ant_z) for e in g.gps_ant_ears]:
             extra.append(cyl(ex, ey, zb, p["gps_boss_d"], z - zb + 0.1))
+    if g.hat4:   # tongues on the rear lip: hook the lid in at the rear, then screw it down
+        tw, tr, td = p["tongue"]
+        for xc in g.tongues:
+            extra.append(box(xc - tw / 2, f, z - td, tw, p["lip_t"], td + 0.1))
+            extra.append(cq.Workplane("YZ", origin=(xc - tw / 2, 0, 0))
+                         .polyline([(f + 0.1, z - td), (f + 0.1, z - td + 1.6 + tr - 0.2), (f - tr + 0.2, z - td + 1.6), (f - tr + 0.2, z - td)])
+                         .close().extrude(tw).val())
     lid = fuse(lid, lip, boss, *extra)
 
     cuts = []
@@ -582,6 +718,8 @@ def make_lid(g):
     # vents: slots either side of the nut boss, above the Active Cooler
     s = p["slot_w"]
     vy0, vy1 = g.pi_y0 + 11, g.pi_y0 + 45
+    if g.hat4:   # clear of the 4G antenna
+        vy0 = g.ant4_y1 + 2
     if g.gps_pod:
         vy1 = min(vy1, g.pod_y0 - 2)
     if g.gps_in:
@@ -697,7 +835,7 @@ def shield_keepouts(g, tub):
         out.append(boss_footprint(g, bx, by, br, gap, z - bh - br - gap, bh + br + gap + 2))
     # stand-ins of everything below: camera parts by gps_cam_gap, the rest by gps_clear
     for n, s in make_ghosts(g).items():
-        if n.startswith("gps_") or n == "nut_1_4_20":
+        if n.startswith("gps_") or n in ("nut_1_4_20", "lid_screws") or (g.hat4 and n in ("lte_antenna", "lte_coax")):
             continue
         c = p["gps_cam_gap"] if n.startswith("cam_") else p["gps_clear"]
         bb = s.BoundingBox()
@@ -883,7 +1021,10 @@ def make_ghosts(g):
         gh["usb_stack_front"] = box(x0 + 85 - 17 + 2.2, y0 + 47 - 7.35, t, 17, 14.7, 16)
         gh["csi_connector"] = box(x0 + 45 - 11, y0 + 10, t, 22, 3.5, 5.5)
         cx, cy, cw, cd = p["cooler_xy"]
-        gh["fan_cooler"] = box(x0 + cx, y0 + cy, t, cw, cd, p["cooler_h"])
+        if p["cooler_h"] > 0:
+            gh["fan_cooler"] = box(x0 + cx, y0 + cy, t, cw, cd, p["cooler_h"])
+        else:
+            gh["cpu"] = box(x0 + 22, y0 + 25, t, 15, 15, 2.4)
     else:
         gh["hdmi"] = fuse(box(x0 + 25.8 - 3.5, y0 - 0.5, t, 7, 7.5, 3.5), box(x0 + 39.2 - 3.5, y0 - 0.5, t, 7, 7.5, 3.5))
         gh["usb_stack_rear"] = box(x0 + 85 - 17 + 2.2, y0 + 9 - 7.35, t, 17, 14.7, 16)
@@ -892,6 +1033,100 @@ def make_ghosts(g):
         gh["active_cooler"] = box(x0 + 8, y0 + 8, t, 50, 40, 9.0)
     gh["gpio_header"] = box(x0 + 7, y0 + 50, t, 51, 5, 8.5)
     gh["microsd"] = box(x0 - 2.5, y0 + p["sd_y"] - 6, z - 1.5, 15, 12, 1.5)
+    if p["modem"]:
+        al, ah, at = p["lte_ant"]
+        ax = g.ix / 2 - al / 2
+        gh["lte_antenna"] = (box(ax, g.ant4_y0, g.ztop - at, al, ah, at) if g.hat4 else
+                             box(ax, g.iy - at, g.ftop + p["lte_ant_z"], al, at, ah))
+
+        def tube(pts, d):
+            path = cq.Workplane("XY").spline([V(*q) for q in pts])
+            a, b = V(*pts[0]), V(*pts[1])
+            return cq.Workplane(cq.Plane(a, normal=(b - a))).circle(d / 2).sweep(path).val()
+    if g.lte:
+        (bx, by), (bl, bw, bh) = p["lte_xy"], p["lte_body"]
+        z0 = g.ftop + p["lte_foot"]
+        cy, cz = by + bw / 2, z0 + bh / 2
+        gh["lte_dongle"] = rbox(bx, by, z0, bl, bw, bh, 7.0)
+        ul, uw, uh = p["lte_usb"]
+        gh["lte_usb_plug"] = box(bx + bl, cy - uw / 2, cz - uh / 2, ul, uw, uh)
+        gh["lte_usb_socket"] = box(bx + bl + 2.5, cy - 8, cz - 5, p["lte_usb_room"] - 2.5, 16, 10).cut(gh["lte_usb_plug"])
+        zt = g.ftop + g.bay     # tray screws (M2.5 x 8): metal, so they count for the antenna's clearance
+        gh["tray_screws"] = fuse(*[q for tx, ty in p["tray_posts"]
+                                   for q in (cyl(tx, ty, zt - 8, 2.0, 8), cyl(tx, ty, zt, 4.5, 2.0))])
+        sl, sd = p["lte_sma"]
+        gh["lte_sma"] = cyl(bx - sl, cy, cz, sd, sl, axis=(1, 0, 0))
+        gh["lte_sma_adapter"] = cyl(bx - p["lte_sma_room"], cy, cz, 9.0, p["lte_sma_room"] - 1.5, axis=(1, 0, 0)).cut(gh["lte_sma"])
+        # right-angle plug in the Pi's lower USB 2.0 port, cable looping down to the dongle's socket
+        px, pz = x0 + 85 + 2.3, t + 4.5
+        gh["usb_link_plug"] = box(px, y0 + 29 - 8, pz - 4, 14, 16, 8)
+        ex = bx + bl + p["lte_usb_room"]
+        gh["usb_link_cable"] = tube([(px + 14, y0 + 29, pz), (px + 22, y0 + 29, pz), (ex - 5, y0 + 29, pz - 4),
+                                     (ex - 6, y0 + 29, cz + 5)], 3.6)
+        gh["lte_coax"] = tube([(ax + 2, g.iy - 1.2, g.ftop + 11), (ax - 8, g.iy - 3.0, g.ftop + 10),
+                               (6.0, g.iy - 14, g.ftop + 9), (3.0, cy + 14, cz),
+                               (2.2, cy + 5, cz)], 1.4)
+    if g.hatb:
+        (bx, by), (bl, bw, bt) = p["hatb_xy"], p["hatb"]
+        zb = g.ftop + p["hatb_lift"]
+        zt = zb + bt
+        gh["lte_hat_pcb"] = rbox(bx, by, zb, bl, bw, bt, 3.0)
+        gh["lte_hat_modem"] = box(bx + 9, by + 1.5, zt, 30, 30, 3.0)
+        gh["lte_hat_regulator"] = box(bx + 46, by + 11, zt, 15, 11, p["hatb_above"])
+        gh["lte_hat_below"] = box(bx + 9, by + 0.5, zb - p["hatb_below"] + 0.3, bl - 18, bw - 1, p["hatb_below"] - 0.3)
+        gh["lte_hat_screws"] = fuse(*[cyl(bx + hx, by + hy, zt, 4.5, 2.0) for hx, hy in
+                                      ((3.5, 4.5), (bl - 3.5, 4.5), (3.5, bw - 4.5), (bl - 3.5, bw - 4.5))])
+        mx = bx + 49.5                                   # micro USB socket, on the board's front edge
+        gh["lte_hat_usb"] = box(mx - 4, by + bw - 5, zt, 8, 6, 2.6)
+        gh["usb_link_micro"] = box(mx - 5, by + bw + 1, zt - 2.2, 10, 10, 7)
+        px, pz = x0 + 85 + 2.3, t + 4.5
+        gh["usb_link_plug"] = box(px, y0 + 29 - 8, pz - 4, 14, 16, 8)
+        gh["usb_link_cable"] = tube([(px + 9, y0 + 29, pz - 4), (px + 9, y0 + 33, 17.0), (px + 4, by + bw + 6, 14.5),
+                                     (mx + 5, by + bw + 6, zt + 1.3)], 3.6)
+        gh["lte_coax"] = tube([(ax + 2, g.iy - 1.2, g.ftop + 11), (ax + 6, g.iy - 6.0, g.ftop + 11),
+                               (ax + 11, by + bw + 8, zt + 1.5), (bx - 4, by + bw - 9, zt + 2.0),
+                               (bx + 3.0, by + bw - 14, zt + 1.5)], 1.4)
+    if g.hat4:
+        zb, zt = g.hat4_z, g.hat4_top
+        gh["gpio_header"] = box(x0 + 7, y0 + 50, t, 51, 5, p["hat4_gap"])        # Pi pins + the HAT's socket
+        holes = [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)]
+        pcb = rbox(x0, y0, zb, 65, 56, 1.6, 3.0)
+        gh["lte_hat_pcb"] = pcb
+        gh["lte_hat_posts"] = fuse(*[cyl(x0 + a, y0 + b, t, 5.0, p["hat4_gap"]) for a, b in holes])
+        gh["lte_hat_screws"] = fuse(*[cyl(x0 + a, y0 + b, zt, 4.5, 2.0) for a, b in holes])
+        gh["lte_hat_modem"] = box(x0 + 16, y0 + 13, zt, 30, 30, p["hat4_modem_h"])
+        gh["lte_hat_cap"] = cyl(x0 + 10.5, y0 + 43, zt, 6.6, p["hat4_cap_h"])
+        gh["lte_hat_pins"] = box(x0 + 62.4, y0 + 7.5, zt, 2.6, 41, p["hat4_pins_h"])
+        gh["lte_hat_jumper"] = box(x0 + 51, y0 + 13, zt, 5, 10, p["hat4_pins_h"])
+        gh["lte_hat_audio"] = box(x0 + 50, y0 - 2, zt, 6.5, 14, 5.0)
+        gh["lte_hat_solder"] = box(x0 + 7, y0 + 50, zt, 51, 5, 2.0)             # header pin stubs: wires go here
+        gh["lte_hat_sockets"] = fuse(box(x0 + 23, y0 + 3, zt, 3, 3, 1.3), box(x0 + 36, y0 + 3, zt, 3, 3, 1.3),
+                                     box(x0 + 53, y0 + 38, zt, 3, 3, 1.3))
+        gh["lte_hat_button"] = box(x0 - 0.5, y0 + 28, zt, 4, 8, 3.0)
+        gh["lte_hat_usb_uart"] = box(x0 - 0.7, y0 + 7, zt, 6, 8, 2.8)
+        # underneath: SIM holder and regulator, hanging down toward the Pi
+        gh["lte_hat_below"] = fuse(box(x0 + 34, y0 + 31, zb - 2.8, 25, 17, 2.8), box(x0 + 2, y0 + 37, zb - 4.6, 15, 10, 4.6))
+        mx = x0 + 11.8                                   # micro USB socket ("USB"), rear edge
+        gh["lte_hat_usb"] = box(mx - 4, y0 - 1, zt, 8, 6, 2.8)
+        pl = p["hat4_plug"]
+        gh["usb_link_micro"] = box(mx - 5.5, y0 - 1 - pl, zt - 2.2, 11, pl, 7)
+        # right-angle USB-A plug in the Pi's lower USB 2.0 port; cable along the rear wall to the HAT
+        px, pz = x0 + 85 + 2.3, t + 4.5
+        gh["usb_link_plug"] = box(px, y0 + 29 - 8, pz - 4, 14, 16, 8)
+        gh["usb_link_cable"] = tube([(px + 9, y0 + 21, pz), (px + 9, y0 + 12, pz + 9), (px + 2, 5.0, zt + 2.5),
+                                     (px - 20, 3.0, zt + 2.0), (mx + 30, 3.0, zt + 1.3), (mx + 5.5, 4.5, zt + 1.3)], 3.4)
+        # camera ribbon: the GPIO header blocks the straight way forward, so it leaves the connector
+        # toward the rear, turns up behind the HAT and comes forward over the modem
+        ry, rz = y0 - 3.5, zt + p["hat4_modem_h"] + 1.0
+        ra, rb = x0 + 45 - 8, x0 + 42 - 8                # ribbon's left edge below / above the HAT
+        yf = y0 + 59
+        xc = g.lens_x - 8
+        gh["ribbon"] = fuse(box(ra, ry, t + 6.4, 16, 15.5, 0.3), box(rb, ry, t + 6.4, 19, 0.3, rz - t - 6.1),
+                            box(rb, ry, rz, 16, yf - ry, 0.3), box(rb, yf, g.cam_z0 + 3, xc + 16 - rb, 0.3, rz - g.cam_z0 - 2.7))
+        gh["lte_coax"] = tube([(ax + 2, g.ant4_y0 + 10, g.ztop - 1.2), (ax + 8, g.ant4_y0 + 10, g.ztop - 4),
+                               (x0 + 17, y0 + 6, zt + 7), (x0 + 24.5, y0 + 4.5, zt + 2.2)], 1.3)
+        gh["lid_screws"] = fuse(*[q for bx, by in g.lid_bosses for q in
+                                  (cyl(bx, by, g.ztop - 7, 2.4, 7.5), cyl(bx, by, g.ztop + 0.5, 3.2, 1.9))])
     if g.hat:
         hz = t + 16
         gh["hat_pcb"] = box(x0, y0, hz, 65, 56.5, 1.6)
@@ -970,7 +1205,7 @@ def fit_height(g):
     items = [(span(g.gps_ant_cav, g.gps_ant_ears), ant_drop),
              (span(g.gps_brd_cav, g.gps_brd_ears), p["gps_board"][2] + p["gps_br_comp"] + p["gps_br_t"])]
     need = g.ih
-    skip = ("nut_1_4_20", "gps_board", "gps_parts", "gps_antenna", "gps_cable")
+    skip = ("nut_1_4_20", "lid_screws", "lte_antenna", "lte_coax", "gps_board", "gps_parts", "gps_antenna", "gps_cable")
     for (x0, y0, x1, y1), drop in items:
         drop = max(drop, p["gps_pocket"][1])
         top = g.ftop
@@ -1060,6 +1295,9 @@ def _build(variant, outdir):
     shields = make_gps_shields(g, tub) if g.gps_in and P["gps_shield"] else None
     ghosts = make_ghosts(g)
     parts = [("tub", tub), ("lid", lid), ("hood", hood)] + ([("gps_pod", pod)] if pod else [])
+    tray = make_tray(g) if g.lte else None
+    if tray:
+        parts.append(("pi_tray", tray))
     if brackets:
         parts += [("gps_board_bracket", brackets[0]), ("gps_antenna_bracket", brackets[1])]
     if shields:   # alternatives to the brackets (never fitted together with them)
@@ -1087,6 +1325,30 @@ def _build(variant, outdir):
         v = a_.intersect(b_).Volume()
         if v > 0.05:
             report.append(f"  CLASH {an} x {bn}: {v:.1f} mm3")
+    if tray:
+        for bn, b_ in (("tub", tub), ("lid", lid)):
+            v = tray.intersect(b_).Volume()
+            if v > 0.05:
+                report.append(f"  CLASH pi_tray x {bn}: {v:.1f} mm3")
+    if P["modem"]:
+        # the modem's parts against everything else inside (joined pairs touch on purpose)
+        mates = {frozenset(q) for q in (("lte_dongle", "lte_usb_plug"), ("lte_dongle", "lte_sma"),
+                 ("lte_usb_plug", "lte_usb_socket"), ("lte_sma", "lte_sma_adapter"),
+                 ("lte_usb_socket", "usb_link_cable"), ("usb_link_plug", "usb_link_cable"),
+                 ("lte_sma_adapter", "lte_coax"), ("lte_antenna", "lte_coax"), ("lte_hat_usb", "lte_hat_pcb"),
+                 ("usb_link_micro", "usb_link_cable"), ("usb_link_micro", "lte_hat_usb"), ("lte_hat_pcb", "lte_coax"),
+                 ("lte_hat_sockets", "lte_coax"))}
+        for an in [n for n in ghosts if n.startswith(("lte_", "usb_link"))]:
+            for bn in ghosts:
+                if an != bn and frozenset((an, bn)) not in mates and ghosts[an].intersect(ghosts[bn]).Volume() > 0.5:
+                    report.append(f"  CLASH {an} x {bn}")
+        # the 4G antenna's distance to metal and to the GPS antenna
+        soft = ("lte_antenna", "lte_coax", "gps_")
+        near = sorted((ghosts["lte_antenna"].distance(s), n) for n, s in ghosts.items() if not n.startswith(soft))
+        if near[0][0] < P["lte_ant_gap"] - 0.05:
+            report.append(f"  4G ANTENNA only {near[0][0]:.1f} mm from {near[0][1]}")
+        print("   4G antenna to nearest parts: " + ", ".join(f"{n} {d:.1f}" for d, n in near[:5])
+              + f"; to the GPS antenna {ghosts['lte_antenna'].distance(ghosts['gps_antenna']):.1f} mm")
     # visor clip sits on the lid: only its keys may enter the lid (into vent slots, so no overlap)
     for t, c in clips.items():
         v = c.intersect(lid).Volume()
@@ -1116,6 +1378,8 @@ def _build(variant, outdir):
     hood_path = (os.path.join(outdir, "stl", "hood.stl") if P["cam_kind"] == "cm3"
                  else os.path.join(sd, f"hood_{variant}.stl"))
     cq.exporters.export(cq.Workplane(obj=to_bed(hood, ((1, 0, 0), 90))), hood_path, tolerance=0.02, angularTolerance=0.1)
+    if tray:
+        cq.exporters.export(cq.Workplane(obj=to_bed(tray)), os.path.join(sd, f"pi_tray_{variant}.stl"), tolerance=0.02, angularTolerance=0.1)
     for t, c in clips.items():   # on its side: the U profile flat on the bed
         cq.exporters.export(cq.Workplane(obj=to_bed(c, ((0, 1, 0), 90))), os.path.join(sd, f"visor_clip_{t:g}mm.stl"),
                             tolerance=0.02, angularTolerance=0.1)
@@ -1154,6 +1418,20 @@ def _build(variant, outdir):
     if brackets:
         asm.add(brackets[0], name="gps_board_bracket", color=cq.Color(0.3, 0.3, 0.3))
         asm.add(brackets[1], name="gps_antenna_bracket", color=cq.Color(0.3, 0.3, 0.3))
+    if P["modem"]:   # mockup: include the parts inside, coloured
+        if tray:
+            asm.add(tray, name="pi_tray", color=cq.Color(0.55, 0.68, 0.78))
+        black, orange, blue, gold, silver = ((0.13, 0.14, 0.17), (0.93, 0.45, 0.1), (0.2, 0.35, 0.75),
+                                             (0.85, 0.68, 0.2), (0.75, 0.75, 0.78))
+        pick = {"pi_pcb": (0.12, 0.5, 0.22), "cam_board": (0.1, 0.42, 0.2), "cam_back_parts": (0.1, 0.42, 0.2),
+                "lte_dongle": black, "gpio_header": black, "fan_cooler": (0.3, 0.3, 0.33), "cam_lens": black,
+                "csi_connector": black, "audio_jack": black, "lte_antenna": orange, "lte_coax": orange,
+                "usb_link_plug": blue, "usb_link_cable": blue, "usb_link_micro": blue, "lte_hat_pcb": (0.1, 0.3, 0.65), "lte_hat_below": black, "ribbon": (0.93, 0.93, 0.9), "lte_hat_pins": gold, "lte_hat_jumper": gold,
+                "lte_hat_audio": black, "cpu": black,
+                "lte_hat_regulator": black, "lte_usb_socket": blue, "gps_board": (0.15, 0.35, 0.7),
+                "gps_antenna": gold, "nut_1_4_20": gold, "lte_sma": gold, "lte_sma_adapter": gold}
+        for n, s in ghosts.items():
+            asm.add(s, name=n, color=cq.Color(*pick.get(n, silver)))
     asm.export(os.path.join(outdir, "step", f"alpr_enclosure_{variant}.step"))
 
     bb = fuse(*[s for _, s in parts]).BoundingBox()
