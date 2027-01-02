@@ -12,18 +12,22 @@ SHELL = (0.88, 0.88, 0.85)
 HOOD = (0.16, 0.16, 0.18)
 COL = {"pi": (0.12, 0.5, 0.22), "hat": (0.15, 0.35, 0.7), "metal": (0.78, 0.78, 0.82),
        "cooler": (0.3, 0.3, 0.33), "cam": (0.1, 0.42, 0.2), "dark": (0.08, 0.08, 0.08),
-       "nut": (0.85, 0.68, 0.2), "led": (0.92, 0.95, 1.0)}
+       "nut": (0.85, 0.68, 0.2), "led": (0.92, 0.95, 1.0),
+       "modem": (0.13, 0.14, 0.17), "lte": (0.93, 0.45, 0.1), "cable": (0.2, 0.35, 0.75)}
 GCOL = {"pi_pcb": "pi", "hat_pcb": "hat", "hat_chip": "cooler", "active_cooler": "cooler",
         "gpio_header": "dark", "microsd": "dark", "cam_board": "cam", "cam_back_parts": "cam",
         "cam_lens": "dark", "cam_holder": "dark", "cam_mount": "cooler", "nut_1_4_20": "nut",
         "fan_cooler": "cooler", "audio_jack": "dark", "csi_connector": "dark",
         "gps_board": "hat", "gps_parts": "metal", "gps_antenna": "nut", "gps_cable": "dark",
-        "status_led": "led"}
+        "status_led": "led", "lte_dongle": "modem", "lte_usb_plug": "metal", "lte_usb_socket": "cable",
+        "lte_sma": "nut", "lte_sma_adapter": "nut", "lte_antenna": "lte", "lte_coax": "lte",
+        "usb_link_plug": "cable", "usb_link_cable": "cable"}
 GPS = ("gps_board", "gps_parts", "gps_antenna", "gps_cable")
 
 
 CAMNAME = {"mvp": "cooler + Camera Module 3", "hat": "AI HAT+ + Camera Module 3",
            "m12": "AI HAT+ room + Arducam IMX477 M12", "hq": "AI HAT+ room + HQ Camera, C-mount lens",
+           "pi4_lte": "fan + Camera Module 3, above the 4G dongle",
            "pi4": "heatsink/fan + Camera Module 3", "pi4_m12": "heatsink/fan + Arducam IMX477 M12",
            "pi4_hq": "heatsink/fan + HQ Camera, C-mount lens"}
 
@@ -152,6 +156,31 @@ def main(bd, out):
              os.path.join(out, f"{v}_gps_shield_xray.png"))
         shot(shields(), 50, 210, f"{v.upper()}: shield cups from above - open to the sky window, wire slot, ground lug",
              os.path.join(out, f"{v}_gps_shield_cups.png"))
+    if os.path.exists(f("pi_tray")):   # 4G dongle bay
+        TRAY = (0.62, 0.72, 0.80)
+        LTE = [g[6:] for g in ghosts if g.startswith(("ghost_lte_", "ghost_usb_link"))]
+        rest = [g[6:] for g in ghosts if g[6:] not in LTE]
+        lower = gh(skip=rest)
+        shell = lambda o: translucent(actor(f("tub"), SHELL, edges=False), o)
+        big = (1600, 1100)
+        shot(shell(0.22) + translucent(actor(f("lid"), SHELL, edges=False), 0.22) + actor(f("hood"), HOOD)
+             + actor(f("pi_tray"), TRAY) + gh(skip=GPS) + gps_gh(0) + brackets(), 18, 32,
+             "See-through, from the road side: orange = 4G antenna, black = dongle, gold = GPS antenna",
+             os.path.join(out, f"{v}_xray.png"), big)
+        shot(shell(0.22) + translucent(actor(f("lid"), SHELL, edges=False), 0.22)
+             + actor(f("pi_tray"), TRAY) + gh(skip=GPS) + gps_gh(0) + brackets(), 16, 125,
+             "See-through, from the right rear: USB link (blue) from the Pi down to the dongle",
+             os.path.join(out, f"{v}_xray_rear.png"), big)
+        shot(actor(f("tub"), SHELL) + lower, 58, -150,
+             "Lower deck: dongle on the floor, 4G antenna flat on the front wall", os.path.join(out, f"{v}_lower_deck.png"), big)
+        off = lambda names, dz: sum((actor(f("ghost_" + k), COL[GCOL.get(k, "metal")], (0, 0, dz), edges=False) for k in names), [])
+        up = [k for k in rest if k not in GPS and not k.startswith("cam_") and k not in ("nut_1_4_20", "status_led")]
+        cam = [k for k in rest if k.startswith("cam_")]
+        shot(actor(f("tub"), SHELL) + actor(f("hood"), HOOD, (0, 30, 0)) + off(["lte_antenna"], 0)
+             + off([k for k in LTE if k.startswith("lte_") and k not in ("lte_antenna", "lte_coax")], 62)
+             + actor(f("pi_tray"), TRAY, (0, 0, 85)) + off(up, 105) + off(cam, 0)
+             + off(GPS, 150) + brackets(135) + actor(f("lid"), SHELL, (0, 0, 165)), 14, 32,
+             "Order from the bottom: box, dongle, tray, Pi, GPS clamps, lid", os.path.join(out, f"{v}_stack.png"), (1300, 1500))
     if has_gps and not has_pod:
         shot(actor(f("lid"), SHELL), 70, 20, f"{v.upper()}: lid top - sky window over the GPS antenna",
              os.path.join(out, f"{v}_lid_top.png"))
