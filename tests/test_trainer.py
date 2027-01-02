@@ -90,3 +90,15 @@ def test_every_plate_gets_a_place_and_training_moves_towards_it():
     # Nothing is learned from a picture that is all "can't read it".
     reg, cls = net(x[1:])
     assert fn.loss(reg, cls, targets[1:], pts, strides).item() == 0
+
+
+def test_reader_report_shows_clear_and_blurred_plates_apart(capsys):
+    from trainer import reader
+
+    old = [(True, "A1", "A1", 0.9, "clear"), (False, "B8", "BB", 0.9, "blurred"), (False, "C0", "CC", 0.2, "blurred")]
+    new = [(True, "A1", "A1", 0.9, "clear"), (True, "BB", "BB", 0.9, "blurred"), (False, "C0", "CC", 0.2, "blurred")]
+    reader.report({"today's": old, "new": new}, 0.7, "Plates")
+    out = capsys.readouterr().out
+    line, = [x.split() for x in out.splitlines() if "blurred ones" in x]
+    assert line[2] == "2" and [x for x in line[5:] if "(" not in x] == ["0", "1"]
+    assert "small" not in out and "fixes 1 and breaks 0" in out

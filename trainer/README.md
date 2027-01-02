@@ -8,11 +8,16 @@ They run on a PC, not on the camera, and aren't part of a camera release.
 
 ## 1. Get the photos ready
 
-Both are in the operator console, under **Training images**.
+Both are in the operator console, under **Check plates**.
 
 - **Finder:** in *Mark plates*, draw a box around every plate in each whole photo, then *Download marked photos*.
   Photos need to come from at least two drives, because whole drives are kept aside for checking.
-- **Reader:** in *Type the plate you see*, type the plates, then *Download labeled images*.
+- **Reader:** in *Type the plate you see*, check or type the plates, then *Download labeled images*. If you can't read a
+  plate for sure, use *Can't read it, delete*: a guessed label teaches the reader the wrong thing.
+
+How many plates: about 300 for a first run of the reader, 500 for a clear answer. With 100, chance can easily hide a
+real gain. Label slightly blurred plates too, if you can read them for sure. In a small trial with public plates made to
+look out of focus, labeling those helped with blurred plates and didn't measurably change sharp ones.
 
 The zips show real plates. Keep them on your own computer and delete them when you're done.
 
@@ -71,6 +76,9 @@ one of these:
 
 `--folds 5` makes the reader train six times instead of once, so that every plate you typed counts in the score.
 Leave it out once you have a couple of thousand.
+
+The reader's comparison also shows clear, small, dark, washed out and blurred plates apart. After a change to the camera, such
+as a corrected focus, look at the clear ones.
 
 If a graphics card runs out of memory, add `--batch 16`. To see how today's models do without training, use `score` in
 place of `train`.

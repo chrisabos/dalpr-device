@@ -4,7 +4,7 @@
     python -m trainer.reader train plates.zip --base BASE          # -> trainer/work/reader.onnx, scored against today's
     python -m trainer.reader score plates.zip --model reader.onnx  # score it again
 
-``plates.zip`` is the download from "Training images" in the admin portal. Those photos show the whole back of
+``plates.zip`` is *Download labeled images* under "Check plates" in the admin portal. Those photos show the whole back of
 the car, so the plate is first cut out with the camera's own finder. ``BASE`` is the folder ``trainer.public`` makes.
 
 Scoring uses only plates the training never saw (val.csv; no plate is ever in both), and reads each the way the
@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from device.config import Config
+from device.looks import LOOKS, look
 from device.recognizer import ColorAndRedOcr, mean_confidence, muted_red, normalize_plate
 
 from .data import WORK, plates, sign_test
@@ -152,7 +153,8 @@ def score(models: dict[str, Path], config: Path, items) -> dict:
         for pic, text, _ in items:
             got = r.predict(_exact(pic))
             read = normalize_plate(got.text) if got is not None else None
-            reads.append((read == text, read, text, mean_confidence(got.confidence) if got is not None else 0.0))
+            reads.append((read == text, read, text, mean_confidence(got.confidence) if got is not None else 0.0,
+                          look(_exact(pic))))
         out[name] = reads
     return out
 
@@ -164,6 +166,11 @@ def report(res: dict, bar: float, title: str) -> None:
     print(f"{'':28}" + "".join(f"{x:>14}" for x in names))
     right = [sum(r[0] for r in res[x]) for x in names]
     print(f"{'read right':28}" + "".join(f"{f'{v} ({v / n:.1%})':>14}" for v in right))
+    looks = [r[4] for r in res[names[0]]]
+    for kind in LOOKS:   # a reader that gains only on blurred plates matters less once the lens is in focus
+        if total := looks.count(kind):
+            hits = [sum(r[0] for r in res[x] if r[4] == kind) for x in names]
+            print(f"{f'  of the {total} {kind} ones':28}" + "".join(f"{f'{v} ({v / total:.1%})':>14}" for v in hits))
     wrong = [sum(not r[0] and r[3] >= bar for r in res[x]) for x in names]
     print(f"{'wrong but would be saved':28}" + "".join(f"{v:>14}" for v in wrong))
     if len(names) == 2:
@@ -240,7 +247,7 @@ def train(items, base, out: Path, steps: int, batch: int, lr: float, own_share: 
     # The state isn't trained: the labels here are US plates, and the camera doesn't use the reader's region.
     average = [w.value.detach().clone() for w, _, _ in links]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.01)
-    warm = max(1, min(100, steps // 10))
+    warm = max(2, min(100, steps // 10))   # the schedule divides by warm - 1
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=steps, pct_start=warm / steps, final_div_factor=5)
     index = {c: i for i, c in enumerate(cfg.alphabet)}
     rng = random.Random(0)
