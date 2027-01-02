@@ -175,6 +175,9 @@ for longer range or night reads: **[docs/PARTS.md](docs/PARTS.md)**. Why each pa
 
 ## Building one at home
 
+**Apply before you buy parts.** We add drivers a few at a time, and only an approved driver can pair a camera:
+apply at [dalpr.com/drive](https://dalpr.com/drive/) and wait for our answer.
+
 The full step-by-step guide, with photos of the printed parts and every command, is
 **[docs/BUILD.md](docs/BUILD.md)**. It takes an afternoon plus print time, and needs no
 programming. In short:
