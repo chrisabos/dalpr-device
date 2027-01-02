@@ -184,6 +184,23 @@ The same modem and antennas, with the 65 x 32 mm Waveshare SIM7600G-H 4G HAT (B)
 
 Also not ready to print: the heights of its parts (`hatb_below`, `hatb_above`) are estimated from photos, and the angled USB plugs are assumed. The 4G antenna sets the height, because it needs 10 mm between it and the camera above. The angled USB plug at the Pi sets the length.
 
+### Full-size 4G HAT on top of the Pi, no fan (`pi4_4ghat`)
+
+![Case for the SIM7600NA-H HAT](renders/pi4_4ghat_xray.png)
+
+For the Waveshare **SIM7600NA-H 4G HAT** (65 x 56 mm) plugged onto the Pi 4's header. The box is **117 x 87 x 43 mm**. Draft until the HAT is here to measure.
+
+- **Antennas:** the 96 x 21 mm Taoglas FXUB63 sticks under the lid along the rear edge; the GPS board and its antenna stay at the front of the lid. Both plug into small u.FL sockets (the 4G one into `MAIN`).
+- **Lid:** two tongues hook into the rear wall and three M3 screws hold the front corners and the right side, so no screw sits next to the 4G antenna.
+- **USB link:** a short cable with right-angle plugs, from a Pi USB 2.0 port round the rear to the HAT's `USB` socket (not `USB TO UART`).
+- **Serial jumpers:** take both yellow caps off the HAT's `UART JMP` block. In their default place (B) they join the modem to pins 8 and 10, which the GPS module uses.
+- **GPS and status light wires:** the HAT covers the header, so solder them to the header's pin stubs on top of the HAT. The HAT's own control lines (GPIO4, GPIO6) don't touch the light's pins.
+- **Camera ribbon:** the header blocks the straight way to the front, so the ribbon goes out behind the HAT and forward over the top (about 130 mm of it, estimated).
+- **Build order:** camera, Pi, 11 mm M2.5 standoffs, HAT, ribbon, lid.
+- **Heat:** no fan is modelled. There is room for a 5 mm stick-on heatsink on the processor.
+
+Measure on the real HAT, then set: `hat4_gap` (Pi board to HAT), `hat4_pins_h` (yellow pins; they set the box height), `hat4_cap_h`, `hat4_plug`. Also check that the USB-C power plug reaches: the Pi sits 11 mm in from the rear wall, so the plug's body must fit through the 13 x 8 mm opening.
+
 ## Camera upgrades
 
 These follow the "Optional camera upgrades" in the device's HARDWARE.md. The base build stays the same.
